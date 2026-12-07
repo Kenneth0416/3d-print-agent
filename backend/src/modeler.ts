@@ -197,8 +197,8 @@ export class Modeler {
     const status: CheckReport["status"] = !res.printable || hasError ? "fail" : issues.some((i) => i.severity === "warning") ? "warn" : "pass";
     if (res.heatmap_base64) await this.store.putHeatmap(projectId, rev, Buffer.from(res.heatmap_base64, "base64"));
     const s = res.report.stats ?? {};
-    const grams = num(s.part_mass_g);
-    const minutes = num(s.total_time_min);
+    const grams = round1(num(s.part_mass_g));
+    const minutes = round1(num(s.total_time_min));
     const report: CheckReport = {
       status,
       printer,
@@ -253,4 +253,8 @@ function num(v: unknown): number | undefined {
 
 function round2(n: number) {
   return Math.round(n * 100) / 100;
+}
+
+function round1(n: number | undefined) {
+  return n === undefined ? undefined : Math.round(n * 10) / 10;
 }

@@ -3,7 +3,9 @@
 The backend (`backend/`) runs one pi agent session per work and owns the model state: revisions, the requirement card (spec), branches and candidates. The frontend talks to it over REST plus one SSE stream per work.
 
 - Port `8787`. All routes live under `/api/agent`. Platform (`platform/`) owns `/api/auth`, `/api/me`, `/api/users`, `/api/works`, `/api/community`, `/api/admin`, `/api/files`, `/.well-known`. In dev, Vite proxies `/api/agent` → `localhost:8787` and the rest of `/api` → platform.
-- Units: millimetres, grams, minutes.
+- Units: millimetres, grams, minutes (GLB files are standard glTF: metres, Y-up).
+- Printer ids come from forma-worker (`bambu_p1s` default, 18 printers); material ids are upper case (`PLA`, `PETG`).
+- Print-check issues may have no `location_mm` (forma-print does not locate every issue); use `heatmap_url` then.
 - JSON everywhere except exports, GLB and PNG.
 
 ## Auth
@@ -49,7 +51,7 @@ type Revision = {
   stats: { bbox_mm: [number, number, number]; volume_mm3: number; grams?: number; print_minutes?: number };
   acceptance: AcceptanceItem[];
   check: CheckReport;                          // status "pending" until a print check has run
-  glb_url: string;                             // GET, auth required; GLB nodes are named by part
+  glb_url: string;                             // GET, auth required; standard glTF (metres, Y-up), node name = part name
   thumb_url?: string;
   candidate?: { group: string; index: number; label: string };
 };
@@ -105,6 +107,8 @@ type Project = {
 | GET | `/api/agent/projects/:id/revisions/:rev` | | `Revision` |
 | GET | `/api/agent/projects/:id/revisions/:rev/model.glb` | | `model/gltf-binary` |
 | GET | `/api/agent/projects/:id/revisions/:rev/thumb.png` | | `image/png` |
+| GET | `/api/agent/projects/:id/revisions/:rev/heatmap.png` | | `image/png` DFM heatmap after a print check |
+| GET | `/api/agent/projects/:id/renders/:key.png` | | `image/png` from `model_view` |
 | POST | `/api/agent/projects/:id/params` | `{base_rev, values: {name: number}}` | `Revision` (new head); 409 if running or `base_rev` ≠ head; 422 if a locked dimension fails |
 | POST | `/api/agent/projects/:id/revert` | `{rev}` | `Revision` (new head copying that rev's script and overrides) |
 | POST | `/api/agent/projects/:id/check` | `{rev?}` | `CheckReport` (also stored on the revision) |
@@ -131,13 +135,13 @@ Each event is `event: <type>` + `data: <json>`. On connect the server sends `hel
 | `text_delta` | `{run_id, message_id, delta}` |
 | `message` | `{run_id, message: ChatMessage}` (final assistant or user message) |
 | `tool_start` | `{run_id, call_id, tool, label}` |
-| `tool_end` | `{run_id, call_id, tool, label, ok, summary, rev?}` |
+| `tool_end` | `{run_id, call_id, tool, label, ok, summary, rev?, image_url?}` (`image_url` for `model_view` renders) |
 | `revision` | `{revision: Revision}` (new head on the active branch) |
 | `check` | `{rev, check: CheckReport}` |
 | `spec` | `{spec: Spec}` |
 | `spec_proposal` | `{proposal: SpecProposal}` |
 | `branches` | `{branches: Branch[]}` |
-| `run_end` | `{run_id, status: "done" \| "aborted" \| "error", error?}` |
+| `run_end` | `{run_id, status: "done" \| "aborted" \| "error", error?}` (`error` is user-presentable, e.g. missing LLM key) |
 | `ping` | `{}` every 20 s |
 
 Tool names in `tool_start/tool_end`: `model_apply`, `params_set`, `model_query`, `model_view`, `print_check`, `model_try`, `spec_propose`. `label` is a short human string for the step log.

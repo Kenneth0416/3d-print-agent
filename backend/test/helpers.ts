@@ -10,13 +10,14 @@ import { Modeler } from "../src/modeler.js";
 import { buildServer } from "../src/server.js";
 import { ProjectStore } from "../src/store/project-store.js";
 import { MockWorkerClient } from "../src/worker/mock.js";
+import type { WorkerClient } from "../src/worker/types.js";
 
-export async function makeApp(opts: { auth?: Auth; proposalTimeoutMs?: number } = {}) {
+export async function makeApp(opts: { auth?: Auth; proposalTimeoutMs?: number; worker?: WorkerClient } = {}) {
   const dir = await mkdtemp(join(tmpdir(), "forma-backend-"));
   const faux = fauxProvider();
   const modelRuntime = await ModelRuntime.create({ authPath: join(dir, "auth.json"), modelsPath: null, refreshOnCreate: false });
   modelRuntime.registerNativeProvider(faux.provider);
-  const worker = new MockWorkerClient();
+  const worker = opts.worker ?? new MockWorkerClient();
   const store = new ProjectStore(dir);
   const events = new EventHub();
   const modeler = new Modeler(store, worker, events);

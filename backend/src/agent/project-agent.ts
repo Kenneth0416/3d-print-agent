@@ -375,7 +375,7 @@ export class ProjectAgent implements FormaHost {
     this.events.emit(this.projectId, "run_end", {
       run_id: id,
       status: err ? "error" : aborted ? "aborted" : "done",
-      error: err?.message,
+      error: err ? publicError(err) : undefined,
     });
     this.events.emit(this.projectId, "branches", { branches: this.branches() });
   }
@@ -438,4 +438,10 @@ export class ProjectAgent implements FormaHost {
         break;
     }
   }
+}
+
+function publicError(e: Error): string {
+  const first = (e.message || String(e)).split("\n")[0];
+  if (/no api key/i.test(first)) return "LLM API key is not configured on the server (set ANTHROPIC_API_KEY or FORMA_MODEL).";
+  return first.slice(0, 500);
 }
