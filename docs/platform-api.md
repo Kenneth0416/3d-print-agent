@@ -101,7 +101,7 @@ File = { id, kind, filename, contentType, size, sha256, url: '/api/files/:id', c
 | POST | `/:id/versions` | `{script, params?, spec?, message?, agentSessionId?, parentVersionId?}` | 201 `Version`，成為 current |
 | GET | `/:id/versions/:vid` | — | `Version` |
 | POST | `/:id/versions/:vid/restore` | — | 201 `Version`（複製舊版本為新版本，歷史不改寫） |
-| POST | `/:id/versions/:vid/files` | multipart：`kind`(`thumbnail`\|`stl`\|`3mf`\|`step`\|`glb`\|`obj`\|`gcode`\|`other`) + `file` | 201 `File`；每版本只保留一張 thumbnail |
+| POST | `/:id/versions/:vid/files` | multipart：`kind`(`thumbnail`\|`stl`\|`3mf`\|`step`\|`glb`\|`obj`\|`gcode`\|`other`) + `file`（`kind` 必填，且須在 `file` 字段**之前**追加到 FormData，否則 400 `bad_kind`） | 201 `File`；每版本只保留一張 thumbnail |
 | DELETE | `/:id/files/:fid` | — | 204 |
 | GET | `/:id/export` | `?versionId=` | 下載 `*.forma.json`：`{format:'forma-work@1', work, version:{script,params,spec,…}, files}` |
 | POST | `/import` | 上面的 bundle JSON | 201 `WorkDetail` |

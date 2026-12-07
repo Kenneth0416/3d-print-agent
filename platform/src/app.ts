@@ -26,10 +26,20 @@ export interface BuildOptions {
   logger?: boolean;
 }
 
+function parseTrustProxy(v: string): boolean | string[] | ((addr: string, hop: number) => boolean) {
+  if (v === 'true') return true;
+  if (v === 'false' || v === '') return false;
+  if (/^\d+$/.test(v)) {
+    const hops = Number(v);
+    return (_addr, hop) => hop < hops;
+  }
+  return v.split(',').map((x) => x.trim()).filter(Boolean);
+}
+
 export async function buildApp(cfg: Config, opts: BuildOptions = {}): Promise<{ app: FastifyInstance; ctx: Ctx }> {
   const app = Fastify({
     logger: opts.logger ?? cfg.NODE_ENV !== 'test',
-    trustProxy: true,
+    trustProxy: parseTrustProxy(cfg.TRUST_PROXY),
     bodyLimit: 5 * 1024 * 1024, // scripts + spec JSON
   });
   const db = opts.db ?? createDb(cfg.DATABASE_URL).db;

@@ -85,6 +85,24 @@ export async function rotateSession(ctx: Ctx, reply: FastifyReply, token: string
     // lost a race with a parallel refresh: hand out an access token, leave the cookie set by the winner
     return issueAccess(ctx, sid, s.user_id);
   }
-  await ctx.db.updateTable('sessions').set({ revoked_at: now }).where('id', '=', sid).execute();
-  throw unauthorized('Refresh token reuse detected; session revoked');
+  if (s.previous_hash === presented) {
+    // a genuinely rotated-out token was replayed: assume theft and kill the session
+    await ctx.db.updateTable('sessions').set({ revoked_at: now }).where('id', '=', sid).execute();
+    throw unauthorized('Refresh token reuse detected; session revoked');
+  }
+  // unknown secret: knowing a session id (it is in every access token) must not be enough to revoke it
+  throw unauthorized('Invalid refresh token');
+}
+
+/** Revokes the session a refresh token belongs to, only if the secret matches (current or just-rotated). */
+export async function revokeByRefreshToken(ctx: Ctx, token: string) {
+  const [sid, secret] = token.split('.');
+  if (!sid || !secret || !/^[0-9a-f-]{36}$/.test(sid)) return;
+  const h = sha256(secret);
+  await ctx.db
+    .updateTable('sessions')
+    .set({ revoked_at: new Date() })
+    .where('id', '=', sid)
+    .where((eb) => eb.or([eb('refresh_hash', '=', h), eb('previous_hash', '=', h)]))
+    .execute();
 }

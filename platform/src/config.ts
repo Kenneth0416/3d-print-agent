@@ -11,6 +11,12 @@ const Env = z.object({
   PORT: z.coerce.number().default(8788),
   /** Public base URL of the web app, used in emails and OAuth redirects. */
   PUBLIC_URL: z.string().default('http://localhost:5173'),
+  /**
+   * Which proxies to trust for X-Forwarded-For (client IP drives rate limiting). Default trusts only
+   * loopback/private-network hops (the gateway); "true" would let clients spoof their IP. Accepts
+   * "true"/"false", a hop count, or a comma-separated list of addresses/CIDRs/presets.
+   */
+  TRUST_PROXY: z.string().default('loopback,linklocal,uniquelocal'),
   /** Comma-separated origins allowed for CORS (credentials). Empty = same-origin only. */
   CORS_ORIGINS: z.string().default(''),
   DATABASE_URL: z.string().default('postgres://forma:forma@localhost:5432/forma_platform'),

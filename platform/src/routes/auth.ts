@@ -5,7 +5,7 @@ import { requireUser } from '../context.js';
 import { consumeEmailToken, createEmailToken, markEmailVerified, sendVerifyEmail } from '../lib/emailTokens.js';
 import { ApiError, badRequest, conflict, unauthorized } from '../lib/errors.js';
 import { DUMMY_HASH, hashPassword, verifyPassword } from '../lib/password.js';
-import { REFRESH_COOKIE, rotateSession, startSession } from '../lib/sessions.js';
+import { REFRESH_COOKIE, revokeByRefreshToken, rotateSession, startSession } from '../lib/sessions.js';
 import { emailSchema, handleSchema, parse, passwordSchema } from '../lib/validate.js';
 import { oauthProviders, oauthCallback, oauthStart } from './oauth.js';
 
@@ -75,10 +75,8 @@ export const authRoutes = (ctx: Ctx) => async (app: FastifyInstance) => {
   app.post('/logout', async (req, reply) => {
     const body = parse(z.object({ refreshToken: z.string().optional() }), req.body);
     const token = body.refreshToken ?? req.cookies[REFRESH_COOKIE];
-    const sid = token?.split('.')[0] ?? req.auth?.sid;
-    if (sid && /^[0-9a-f-]{36}$/.test(sid)) {
-      await ctx.db.updateTable('sessions').set({ revoked_at: new Date() }).where('id', '=', sid).execute();
-    }
+    if (token) await revokeByRefreshToken(ctx, token);
+    else if (req.auth) await ctx.db.updateTable('sessions').set({ revoked_at: new Date() }).where('id', '=', req.auth.sid).execute();
     reply.clearCookie(REFRESH_COOKIE, { path: '/api/auth' });
     return reply.status(204).send();
   });

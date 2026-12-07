@@ -116,8 +116,11 @@ export async function receiveUpload(
   const part = await req.file();
   if (!part) throw badRequest('no_file', 'multipart field "file" is required');
   const kindField = (part.fields.kind as { value?: string } | undefined)?.value;
-  const kind = (meta.kind ?? kindField ?? 'other') as FileKind;
-  if (!meta.kind && !(FILE_KINDS as readonly string[]).includes(kind)) throw badRequest('bad_kind', `kind must be one of ${FILE_KINDS.join(', ')}`);
+  const kind = (meta.kind ?? kindField) as FileKind;
+  // multipart fields after the file part are not visible here: a missing kind would silently become "other"
+  if (!meta.kind && !(FILE_KINDS as readonly string[]).includes(kind)) {
+    throw badRequest('bad_kind', `field "kind" (sent before "file") must be one of ${FILE_KINDS.join(', ')}`);
+  }
   const buf = await part.toBuffer();
   if (part.file.truncated) throw badRequest('file_too_large', `max ${ctx.cfg.MAX_UPLOAD_MB} MB`);
   const contentType = part.mimetype || 'application/octet-stream';

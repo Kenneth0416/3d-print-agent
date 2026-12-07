@@ -70,6 +70,16 @@ describe('accounts', () => {
     expect((await t.app.inject({ method: 'POST', url: '/api/auth/refresh', payload: { refreshToken: winner } })).statusCode).toBe(200);
   });
 
+  it('a forged refresh token for a known session id neither refreshes nor revokes it', async () => {
+    const s = await register(t.app, 'known_sid');
+    const sid = s.refreshToken.split('.')[0];
+    const forged = `${sid}.not-the-secret`;
+    expect((await t.app.inject({ method: 'POST', url: '/api/auth/refresh', payload: { refreshToken: forged } })).statusCode).toBe(401);
+    expect((await t.app.inject({ method: 'POST', url: '/api/auth/logout', payload: { refreshToken: forged } })).statusCode).toBe(204);
+    expect((await t.app.inject({ url: '/api/me', headers: s.h })).statusCode).toBe(200);
+    expect((await t.app.inject({ method: 'POST', url: '/api/auth/refresh', payload: { refreshToken: s.refreshToken } })).statusCode).toBe(200);
+  });
+
   it('logout revokes the session and its access token', async () => {
     const s = await register(t.app, 'bye');
     expect((await t.app.inject({ url: '/api/me', headers: s.h })).statusCode).toBe(200);
@@ -160,13 +170,14 @@ describe('accounts', () => {
 
 describe('oauth', () => {
   let o: TestEnv;
+  let gh = { id: 42, login: 'octo', email: 'octo@example.com' };
   beforeAll(async () => {
     const fakeFetch = (async (input: string | URL) => {
       const url = String(input);
       const json = (b: unknown) => new Response(JSON.stringify(b), { headers: { 'content-type': 'application/json' } });
       if (url.includes('access_token')) return json({ access_token: 'gh-token' });
-      if (url.endsWith('/user')) return json({ id: 42, login: 'octo', name: 'Octo Cat' });
-      if (url.endsWith('/user/emails')) return json([{ email: 'octo@example.com', primary: true, verified: true }]);
+      if (url.endsWith('/user')) return json({ id: gh.id, login: gh.login, name: 'Octo Cat' });
+      if (url.endsWith('/user/emails')) return json([{ email: gh.email, primary: true, verified: true }]);
       return new Response('nope', { status: 404 });
     }) as typeof fetch;
     o = await setup({ GITHUB_CLIENT_ID: 'cid', GITHUB_CLIENT_SECRET: 'sec' }, fakeFetch);
@@ -191,5 +202,23 @@ describe('oauth', () => {
     const rt = cb.cookies.find((c) => c.name === 'forma_rt')!.value;
     const r = await o.app.inject({ method: 'POST', url: '/api/auth/refresh', cookies: { forma_rt: rt } });
     expect(r.json().user).toMatchObject({ handle: 'octo', email: 'octo@example.com', emailVerified: true, hasPassword: false });
+  });
+
+  it('linking to an unverified pre-registered account evicts the squatter', async () => {
+    // attacker registers the victim's address with their own password (never verified)
+    const squat = await register(o.app, 'squatter', 'victim@example.com', 'attacker pass 1');
+    gh = { id: 777, login: 'victim', email: 'victim@example.com' };
+    const start = await o.app.inject({ url: '/api/auth/oauth/github/start' });
+    const state = new URL(start.headers.location as string).searchParams.get('state')!;
+    const cookie = start.cookies.find((c) => c.name === 'forma_oauth')!.value;
+    const cb = await o.app.inject({ url: `/api/auth/oauth/github/callback?code=x&state=${state}`, cookies: { forma_oauth: cookie } });
+    expect(cb.headers.location).toBe('http://app.test/');
+    // the squatter's password and sessions no longer work
+    expect((await o.app.inject({ method: 'POST', url: '/api/auth/login', payload: { email: 'victim@example.com', password: 'attacker pass 1' } })).statusCode).toBe(401);
+    expect((await o.app.inject({ url: '/api/me', headers: squat.h })).statusCode).toBe(401);
+    expect((await o.app.inject({ method: 'POST', url: '/api/auth/refresh', payload: { refreshToken: squat.refreshToken } })).statusCode).toBe(401);
+    const rt = cb.cookies.find((c) => c.name === 'forma_rt')!.value;
+    const me = (await o.app.inject({ method: 'POST', url: '/api/auth/refresh', cookies: { forma_rt: rt } })).json().user;
+    expect(me).toMatchObject({ id: squat.user.id, emailVerified: true, hasPassword: false });
   });
 });

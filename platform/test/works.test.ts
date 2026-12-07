@@ -63,6 +63,10 @@ describe('works', () => {
     const stl = await up('stl', '支架.stl', 'model/stl', Buffer.from('solid x\nendsolid x\n'));
     expect(stl.json()).toMatchObject({ kind: 'stl', filename: '支架.stl', size: 19 });
     expect((await up('thumbnail', 'x.txt', 'text/plain', Buffer.from('hi'))).statusCode).toBe(400);
+    const noKind = multipart({}, { name: 'm.glb', type: 'model/gltf-binary', data: Buffer.from('glb') });
+    const nk = await t.app.inject({ method: 'POST', url: `/api/works/${id}/versions/${vid}/files`, headers: { ...a.h, ...noKind.headers }, payload: noKind.payload });
+    expect(nk.statusCode).toBe(400);
+    expect(nk.json().error.code).toBe('bad_kind');
     expect((await up('exe', 'x.bin', 'application/octet-stream', Buffer.from('hi'))).statusCode).toBe(400);
 
     const detail = (await t.app.inject({ url: `/api/works/${id}`, headers: a.h })).json();

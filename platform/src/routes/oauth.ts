@@ -147,7 +147,23 @@ export async function oauthCallback(ctx: Ctx, req: FastifyRequest, reply: Fastif
   if (!userId) {
     // link to an existing account only when the provider vouches for the email
     if (prof.email && prof.emailVerified) {
-      userId = (await ctx.db.selectFrom('users').select('id').where('email', '=', prof.email.toLowerCase()).executeTakeFirst())?.id;
+      const existing = await ctx.db
+        .selectFrom('users')
+        .select(['id', 'email_verified_at'])
+        .where('email', '=', prof.email.toLowerCase())
+        .executeTakeFirst();
+      userId = existing?.id;
+      if (existing && !existing.email_verified_at) {
+        // Pre-account-takeover guard: whoever registered this unverified address never proved they own it.
+        // The provider just did, so drop their password, sessions and pending tokens before linking.
+        await ctx.db.transaction().execute(async (trx) => {
+          await trx.updateTable('users').set({ password_hash: null, updated_at: new Date() }).where('id', '=', existing.id).execute();
+          await trx.updateTable('sessions').set({ revoked_at: new Date() }).where('user_id', '=', existing.id).where('revoked_at', 'is', null).execute();
+          await trx.deleteFrom('email_tokens').where('user_id', '=', existing.id).where('used_at', 'is', null).execute();
+          await trx.deleteFrom('oauth_accounts').where('user_id', '=', existing.id).execute();
+        });
+        await markEmailVerified(ctx, existing.id);
+      }
     }
     if (!userId) {
       if (!prof.email) return fail('email_required');

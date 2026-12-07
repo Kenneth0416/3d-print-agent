@@ -159,5 +159,7 @@ export type Db = Kysely<DB>;
 
 export function createDb(databaseUrl: string): { db: Db; pool: pg.Pool } {
   const pool = new pg.Pool({ connectionString: databaseUrl, max: 10 });
+  // an idle client dying (DB restart, failover) must not crash the process with an unhandled 'error' event
+  pool.on('error', (err) => console.error('[db] idle client error:', err.message));
   return { db: new Kysely<DB>({ dialect: new PostgresDialect({ pool }) }), pool };
 }

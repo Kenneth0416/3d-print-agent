@@ -20,11 +20,11 @@ export const fileRoutes = (ctx: Ctx) => async (app: FastifyInstance) => {
     }
     if (!allowed) throw notFound('File');
 
-    const signed = await ctx.storage.signedUrl(f.storage_key, f.filename);
+    const inline = f.kind === 'thumbnail' || f.kind === 'avatar';
+    const signed = await ctx.storage.signedUrl(f.storage_key, f.filename, { inline });
     if (signed) return reply.redirect(signed);
     const stream = await ctx.storage.get(f.storage_key).catch(() => null);
     if (!stream) throw notFound('File');
-    const inline = f.kind === 'thumbnail' || f.kind === 'avatar';
     reply
       .header('content-type', f.content_type)
       .header('content-length', String(f.size))

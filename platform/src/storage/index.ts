@@ -11,7 +11,7 @@ export interface Storage {
   /** Returns a stream for local storage, or null when a redirect URL should be used. */
   get(key: string): Promise<Readable | null>;
   /** Presigned download URL (S3 only). */
-  signedUrl(key: string, filename: string, ttlSec?: number): Promise<string | null>;
+  signedUrl(key: string, filename: string, opts?: { inline?: boolean; ttlSec?: number }): Promise<string | null>;
   delete(key: string): Promise<void>;
 }
 
@@ -65,13 +65,14 @@ class S3Storage implements Storage {
   async get() {
     return null;
   }
-  async signedUrl(key: string, filename: string, ttlSec = 300) {
+  async signedUrl(key: string, filename: string, { inline = false, ttlSec = 300 }: { inline?: boolean; ttlSec?: number } = {}) {
     return getSignedUrl(
       this.signer,
       new GetObjectCommand({
         Bucket: this.cfg.S3_BUCKET,
         Key: key,
-        ResponseContentDisposition: `inline; filename*=UTF-8''${encodeURIComponent(filename)}`,
+        // only validated images are served inline; anything else (user-chosen content-type) is forced to download
+        ResponseContentDisposition: `${inline ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeURIComponent(filename)}`,
       }),
       { expiresIn: ttlSec },
     );
