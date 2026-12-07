@@ -21,7 +21,7 @@ npm run build
 VITE_API_MODE=http npm run dev
 ```
 
-Vite 代理：`/api/agent` → `backend/`（默認 `http://localhost:8787`，`FORMA_AGENT_URL` 可改），其餘 `/api`、`/.well-known` → `platform/`（默認 `:8788`，`FORMA_PLATFORM_URL`）。運行時也可用 `?api=mock` / `?api=http` 切換（記在 localStorage）。
+Vite 代理：`/api/agent` → `backend/`（默認 `http://localhost:8787`，`FORMA_AGENT_URL` 可改），其餘 `/api`、`/.well-known` → `platform/`（默認 `:8788`，`FORMA_PLATFORM_URL`）。開發模式（`npm run dev`）下也可用 `?api=mock` / `?api=http` 切換（記在 localStorage）；生產構建只認 `VITE_API_MODE`。
 
 ## 接口
 

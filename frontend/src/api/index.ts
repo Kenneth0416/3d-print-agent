@@ -9,9 +9,12 @@ export type ApiMode = 'mock' | 'http';
 
 /**
  * `VITE_API_MODE=http` talks to backend/ + platform/; anything else uses the in-browser mock.
- * `?api=mock|http` or localStorage `forma.apiMode` overrides it at runtime.
+ * In dev builds `?api=mock|http` or localStorage `forma.apiMode` overrides it at runtime.
  */
 function resolveMode(): ApiMode {
+  // Production builds use only the build-time mode: a `?api=mock` link must not be able to switch a
+  // real deployment (persistently) to the offline mock with its demo auto-login.
+  if (!import.meta.env.DEV) return import.meta.env.VITE_API_MODE === 'http' ? 'http' : 'mock';
   const q = new URLSearchParams(location.search).get('api');
   if (q === 'mock' || q === 'http') localStorage.setItem('forma.apiMode', q);
   const ls = localStorage.getItem('forma.apiMode');

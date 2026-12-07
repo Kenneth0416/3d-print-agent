@@ -5,9 +5,9 @@ import { AuthFrame } from '../../components/AppShell';
 import { useAuth } from '../../store/auth';
 import '../pages.css';
 
-/** Only allow same-site relative redirects. */
+/** Only allow same-site relative redirects (browsers treat `/\\host` like `//host`). */
 export function safeNext(v: string | null, fallback = '/works') {
-  return v && v.startsWith('/') && !v.startsWith('//') ? v : fallback;
+  return v && v.startsWith('/') && !v.startsWith('//') && !v.includes('\\') && !/[\u0000-\u001f]/.test(v) ? v : fallback;
 }
 export const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 export function errMsg(e: unknown, fallback = '操作失败，请稍后再试') {

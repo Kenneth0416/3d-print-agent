@@ -46,7 +46,7 @@ export function useWorkbenchActions(workId: string) {
    * (POST /api/works/:id/versions), then uploads the backend's thumb.png / model.glb to it.
    */
   const save = useCallback(async (): Promise<Version | null> => {
-    const { project, viewRev, projectId } = useWorkbench.getState();
+    const { project, viewRev } = useWorkbench.getState();
     if (!project) return null;
     const r = viewRev ?? project.head;
     setBusy('save');
@@ -57,7 +57,8 @@ export function useWorkbenchActions(workId: string) {
         params: Object.keys(r.overrides ?? {}).length ? { ...r.overrides } : Object.fromEntries(r.params.map((p) => [p.name, p.value])),
         spec: { ...project.spec, printer: project.printer, material: project.material },
         message: `工作台 v${r.rev} · ${r.note || '保存'}`,
-        agentSessionId: projectId ?? workId,
+        // docs/api.md: agentSessionId carries the backend revision number.
+        agentSessionId: String(r.rev),
       });
       let failed = 0;
       // The mock workbench has no real PNG/GLB files, so uploads only happen against the backend.
@@ -70,7 +71,12 @@ export function useWorkbenchActions(workId: string) {
           if (!url) continue;
           try {
             const objectUrl = await workbench.authedBlobUrl(url);
-            const blob = await (await fetch(objectUrl)).blob();
+            let blob: Blob;
+            try {
+              blob = await (await fetch(objectUrl)).blob();
+            } finally {
+              if (objectUrl !== url && objectUrl.startsWith('blob:')) URL.revokeObjectURL(objectUrl);
+            }
             await platform.uploadVersionFile(workId, v.id, kind, blob, filename);
           } catch {
             failed += 1;

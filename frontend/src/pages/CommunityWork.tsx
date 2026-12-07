@@ -273,7 +273,8 @@ function Comments({ workId, count, isOwner, onCount }: { workId: string; count: 
     }
   }
 
-  const changed = (c: Comment) => setItems((xs) => xs?.map((x) => (x.id === c.id ? c : x)) ?? null);
+  // PATCH /comments/:cid returns only {id, body, editedAt}: merge it into the existing comment.
+  const changed = (c: Comment) => setItems((xs) => xs?.map((x) => (x.id === c.id ? { ...x, ...c } : x)) ?? null);
   const deleted = (id: string) => {
     setItems((xs) => xs?.map((x) => (x.id === id ? { ...x, deleted: true, body: '' } : x)) ?? null);
     onCount(-1);

@@ -92,6 +92,23 @@ function filenameFrom(res: Response, fallback: string) {
   return plain?.[1] ?? fallback;
 }
 
+/**
+ * GET /api/admin/reports previews work/comment targets as raw rows (`hidden_at`, `work_id`, `owner_id`)
+ * and calls the note `resolutionNote`; map them onto AdminReport.
+ */
+type RawAdminReport = AdminReport & { resolutionNote?: string | null };
+function normalizeReport(r: RawAdminReport): AdminReport {
+  const t = r.target as (Record<string, unknown> & NonNullable<AdminReport['target']>) | null;
+  const target = t
+    ? {
+        ...t,
+        hidden: typeof t.hidden === 'boolean' ? t.hidden : t.hidden_at != null,
+        workId: t.workId ?? (typeof t.work_id === 'string' ? t.work_id : r.targetType === 'work' ? r.targetId : undefined),
+      }
+    : null;
+  return { ...r, target, note: r.note ?? r.resolutionNote ?? null };
+}
+
 export const httpPlatform: PlatformApi = {
   mode: 'http',
 
@@ -207,7 +224,10 @@ export const httpPlatform: PlatformApi = {
   report: (input) => request<{ id: string }>(P.reports, { body: input }),
 
   // ---------- admin ----------
-  adminReports: async (input) => asPage(await request<Page<AdminReport>>(P.adminReports, { query: { status: input.status, cursor: input.cursor } })),
+  adminReports: async (input) => {
+    const page = asPage(await request<Page<RawAdminReport>>(P.adminReports, { query: { status: input.status, cursor: input.cursor } }));
+    return { ...page, items: page.items.map(normalizeReport) };
+  },
   async resolveReport(id, input) {
     await request(P.adminResolve(id), { body: input });
   },
