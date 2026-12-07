@@ -190,7 +190,11 @@ export class CadNav {
     p.updateProjectionMatrix();
 
     const o = this.orthoCam;
-    o.position.copy(pos);
+    // The orthographic camera sits well outside the scene on the same view line: its frustum (not its
+    // distance) sets the magnification, and every visible surface stays in front of the picking rays,
+    // which start at the camera plane.
+    const depth = this.sceneRadius * 8 + this.target.length() + 100;
+    o.position.copy(this.target).addScaledVector(dirFromAngles(this.theta, this.phi), depth);
     o.lookAt(this.target);
     const halfH = this.dist * Math.tan(THREE.MathUtils.degToRad(this.fov) / 2);
     o.zoom = 1;
@@ -198,10 +202,8 @@ export class CadNav {
     o.bottom = -halfH;
     o.left = -halfH * aspect;
     o.right = halfH * aspect;
-    // Orthographic clipping is independent of the camera distance, so geometry is never cut when zoomed in.
-    const depth = this.sceneRadius * 8 + 100;
-    o.near = -depth;
-    o.far = this.dist + depth;
+    o.near = 0.1;
+    o.far = depth * 2;
     o.updateProjectionMatrix();
 
     for (const c of [p, o]) c.updateMatrixWorld();

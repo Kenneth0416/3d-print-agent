@@ -107,6 +107,23 @@ describe('projection switch', () => {
   });
 });
 
+describe('orthographic picking', () => {
+  it('rays start in front of every surface, even when the framing distance is inside the part', () => {
+    const n = new CadNav(35);
+    n.setSize(800, 600);
+    n.setOrtho(true);
+    const box = new THREE.Box3(new THREE.Vector3(-10, -10, 0), new THREE.Vector3(10, 10, 100));
+    const top = anglesFromDir(new THREE.Vector3(0, 0, 1));
+    n.set(n.framing(box, top.theta, top.phi));
+    expect(n.target.z + n.dist).toBeLessThan(100); // framing distance alone would sit inside the box
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry(20, 20, 100));
+    mesh.position.set(0, 0, 50);
+    mesh.updateMatrixWorld();
+    const hit = n.ray(0, 0).intersectObject(mesh)[0];
+    expect(hit?.point.z).toBeCloseTo(100);
+  });
+});
+
 describe('animation', () => {
   it('takes the short way round and lands exactly', () => {
     const n = nav(false);
