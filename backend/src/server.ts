@@ -328,6 +328,31 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
     return modeler.toRevision(meta.id, res.revision, agent.leafId());
   });
 
+  /** Load a script (e.g. a platform version the user restored) as a new head revision. */
+  app.post<{ Params: { id: string } }>(`${P}/projects/:id/load`, async (req) => {
+    const { meta, agent } = await agentFor(req, req.params.id);
+    const b = (req.body ?? {}) as { script?: string; overrides?: Record<string, number>; spec?: Spec; note?: string };
+    if (typeof b.script !== "string" || !b.script.trim()) throw new HttpError(400, "bad_request", "script is required");
+    if (b.script.length > 256 * 1024) throw new HttpError(400, "bad_request", "script too long");
+    const overrides = b.overrides ?? {};
+    for (const [k, v] of Object.entries(overrides))
+      if (typeof v !== "number" || !Number.isFinite(v)) throw new HttpError(400, "bad_request", `${k} must be a number`);
+    if (agent.running) throw new BusyError();
+    if (b.spec) {
+      const d = defaultSpec();
+      const spec: Spec = { ...d, ...b.spec, constraints: { ...d.constraints, ...(b.spec.constraints ?? {}) } };
+      const errs = validateSpec(spec);
+      if (errs.length) throw new HttpError(400, "bad_request", errs.join("; "));
+      const next = await store.updateMeta(meta.id, (m) => {
+        m.spec = { ...spec, version: m.spec.version + 1 };
+      });
+      events.emit(meta.id, "spec", { spec: next.spec });
+    }
+    const res = await agent.commitUser(() => ({ script: b.script!, overrides }), "user", (b.note ?? "载入版本").slice(0, 200));
+    if (!res.ok) throw commitError(res);
+    return modeler.toRevision(meta.id, res.revision, agent.leafId());
+  });
+
   app.post<{ Params: { id: string } }>(`${P}/projects/:id/check`, async (req) => {
     const { meta, agent } = await agentFor(req, req.params.id);
     const b = (req.body ?? {}) as { rev?: number };

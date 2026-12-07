@@ -196,6 +196,20 @@ describe("agent backend end-to-end (faux LLM + mock worker)", () => {
     expect(proj.head.rev).toBe(2);
   });
 
+  it("loads a script restored from the platform as a new head", async () => {
+    const p = await createProject(t, "work1", { script: BOX_SCRIPT });
+    const res = await t.app.inject({
+      method: "POST",
+      url: `${P}/work1/load`,
+      payload: { script: BOX_SCRIPT, overrides: { h: 5 }, spec: { ...p.spec, purpose: "旧版" }, note: "恢复 v3" },
+    });
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toMatchObject({ rev: 2, source: "user", note: "恢复 v3", overrides: { h: 5 } });
+    const proj = (await t.app.inject({ method: "GET", url: `${P}/work1` })).json();
+    expect(proj.spec).toMatchObject({ purpose: "旧版", version: 2 });
+    expect((await t.app.inject({ method: "POST", url: `${P}/work1/load`, payload: {} })).statusCode).toBe(400);
+  });
+
   it("rejects malformed spec collections", async () => {
     const p = await createProject(t);
     for (const bad of [{ dimensions: null }, { mating: null }, { dimensions: [null] }]) {

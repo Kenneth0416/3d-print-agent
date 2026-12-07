@@ -111,6 +111,7 @@ type Project = {
 | GET | `/api/agent/projects/:id/renders/:key.png` | | `image/png` from `model_view` |
 | POST | `/api/agent/projects/:id/params` | `{base_rev, values: {name: number}}` | `Revision` (new head); 409 if running or `base_rev` ≠ head; 422 if a locked dimension fails |
 | POST | `/api/agent/projects/:id/revert` | `{rev}` | `Revision` (new head copying that rev's script and overrides) |
+| POST | `/api/agent/projects/:id/load` | `{script, overrides?, spec?, note?}` | `Revision` (new head, `source:"user"`); `spec`, if given, replaces the card first. For restoring a platform version |
 | POST | `/api/agent/projects/:id/check` | `{rev?}` | `CheckReport` (also stored on the revision) |
 | GET | `/api/agent/projects/:id/spec` | | `{spec, proposals}` |
 | PUT | `/api/agent/projects/:id/spec` | `Spec` (user edit / lock; `version` must match) | `{spec}`; 409 on version mismatch |
