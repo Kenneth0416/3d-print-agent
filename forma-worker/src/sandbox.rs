@@ -217,10 +217,20 @@ impl Sandbox {
     /// neither buffers unbounded bodies nor builds an unbounded backlog of stale jobs.
     pub fn try_admit(&self) -> Option<Admission> {
         let cap = self.limits.max_concurrency + self.limits.max_queue;
-        self.admitted
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| (n < cap).then_some(n + 1))
-            .ok()
-            .map(|_| Admission(self.admitted.clone()))
+        // explicit CAS loop: `fetch_update` is deprecated on newer toolchains (CI runs clippy -D warnings)
+        let mut n = self.admitted.load(Ordering::Acquire);
+        loop {
+            if n >= cap {
+                return None;
+            }
+            match self
+                .admitted
+                .compare_exchange_weak(n, n + 1, Ordering::AcqRel, Ordering::Acquire)
+            {
+                Ok(_) => return Some(Admission(self.admitted.clone())),
+                Err(cur) => n = cur,
+            }
+        }
     }
 
     pub fn limits(&self) -> &Limits {
