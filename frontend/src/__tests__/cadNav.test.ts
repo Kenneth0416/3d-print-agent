@@ -124,6 +124,24 @@ describe('orthographic picking', () => {
   });
 });
 
+describe('scene limits', () => {
+  it('panning cannot push the target out of 1.5× the scene box, and zoom-out stops near the scene', () => {
+    const n = new CadNav(35);
+    n.setSize(800, 600);
+    const model = new THREE.Box3(new THREE.Vector3(-40, -20, 0), new THREE.Vector3(40, 20, 45));
+    const scene = new THREE.Box3(new THREE.Vector3(-128, -128, 0), new THREE.Vector3(128, 128, 256)).union(model);
+    n.setScene(model, scene, false);
+    n.set(n.framing(model));
+    for (let i = 0; i < 200; i++) n.pan(500, 0);
+    expect(Math.abs(n.target.x)).toBeLessThanOrEqual(128 * 1.5 + 10 + 1e-6);
+    n.zoomAt(1e6);
+    const sceneR = scene.getBoundingSphere(new THREE.Sphere()).radius;
+    expect(n.dist).toBeLessThan(sceneR * 8);
+    expect(n.dist).toBeGreaterThan(sceneR * 2);
+  });
+
+});
+
 describe('animation', () => {
   it('takes the short way round and lands exactly', () => {
     const n = nav(false);

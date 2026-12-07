@@ -3,7 +3,7 @@
 // standard views in all. Dragging the cube orbits. Below it: home, zoom extents and the projection toggle.
 import { useEffect, useRef, type JSX } from 'react';
 import * as THREE from 'three';
-import type { CadNav } from './cadNav';
+import { anglesFromDir, type CadNav } from './cadNav';
 import { VIEW_DIRS } from './loadModel';
 
 interface Face {
@@ -28,6 +28,26 @@ const CELLS: Array<[number, number]> = [];
 for (const j of [1, 0, -1]) for (const i of [-1, 0, 1]) CELLS.push([i, j]);
 
 const vec = (a: [number, number, number]) => new THREE.Vector3(...a);
+
+/** The 26 standard directions: 6 faces, 12 edges, 8 corners (true isometric). */
+const STANDARD_DIRS: THREE.Vector3[] = [];
+for (const x of [-1, 0, 1]) for (const y of [-1, 0, 1]) for (const z of [-1, 0, 1]) if (x || y || z) STANDARD_DIRS.push(new THREE.Vector3(x, y, z).normalize());
+const SNAP_DEG = 10;
+
+/** AutoCAD's "Snap to closest view": after dragging the cube, settle on a standard view if one is close. */
+function snapToClosestView(nav: CadNav): void {
+  const { dir } = nav.basis();
+  let best: THREE.Vector3 | null = null;
+  let bestAngle = THREE.MathUtils.degToRad(SNAP_DEG);
+  for (const s of STANDARD_DIRS) {
+    const a = s.angleTo(dir);
+    if (a < bestAngle) {
+      bestAngle = a;
+      best = s;
+    }
+  }
+  if (best) nav.animateTo(anglesFromDir(best), nav.reducedMotion ? 0 : 200);
+}
 
 function faceMatrix(f: Face): string {
   // CSS local (x right, y down, z out) → world, then pushed out along the face normal by half the cube size.
@@ -93,6 +113,7 @@ export function ViewCube({ nav, ortho, onToggleOrtho, getPivot }: ViewCubeProps)
   const onPointerUp = (e: React.PointerEvent) => {
     const d = drag.current;
     if (d && d.id === e.pointerId && d.moved) {
+      snapToClosestView(nav);
       // Swallow the click that follows a drag.
       const stop = (ev: Event) => ev.stopPropagation();
       window.addEventListener('click', stop, { capture: true, once: true });

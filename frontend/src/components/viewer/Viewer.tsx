@@ -557,7 +557,9 @@ function CameraRig({
 }) {
   const fit = useRef<{ center: THREE.Vector3; size: THREE.Vector3; radius: number } | null>(null);
   const viewRef = useRef(view);
-  const [bedW, bedD, bedH] = bedSize;
+  const bedW = bedSize[0] > 0 ? bedSize[0] : DEFAULT_BED[0];
+  const bedD = bedSize[1] > 0 ? bedSize[1] : DEFAULT_BED[1];
+  const bedH = bedSize[2] > 0 ? bedSize[2] : DEFAULT_BED[2];
 
   // Fit on first load and whenever the model's bbox changes a lot; small edits keep the user's view.
   useEffect(() => {
@@ -565,7 +567,12 @@ function CameraRig({
     const center = box.getCenter(new THREE.Vector3());
     const bsize = box.getSize(new THREE.Vector3());
     const radius = box.getBoundingSphere(new THREE.Sphere()).radius;
-    nav.setScene(box, Math.max(radius, Math.hypot(bedW, bedD, bedH) / 2), reducedMotion);
+    // The bed is drawn centred under the model (see Scene), so the scene box is too.
+    const scene = new THREE.Box3(
+      new THREE.Vector3(center.x - bedW / 2, center.y - bedD / 2, 0),
+      new THREE.Vector3(center.x + bedW / 2, center.y + bedD / 2, bedH),
+    ).union(box);
+    nav.setScene(box, scene, reducedMotion);
     const prev = fit.current;
     if (prev) {
       const ratio = (a: number, b: number) => Math.max(a, 1) / Math.max(b, 1);

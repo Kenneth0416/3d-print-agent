@@ -103,6 +103,8 @@ export class CadNav {
   /** Box that "zoom extents" frames; null frames the bed area. */
   extents: THREE.Box3 | null = null;
   reducedMotion = false;
+  /** Where the target may be; null = anywhere. */
+  bounds: THREE.Box3 | null = null;
   /** Set by direct manipulation; cleared by automatic framing. While false, resizes re-frame the view. */
   userMoved = false;
   private anim: Anim | null = null;
@@ -154,11 +156,22 @@ export class CadNav {
   }
 
   /** Scene bounds: what "zoom extents" frames, and the size used for clipping and the zoom-out limit. */
-  setScene(extents: THREE.Box3, sceneRadius: number, reducedMotion: boolean): void {
+  /**
+   * Scene bounds. `extents` is what "zoom extents" frames (the model); `scene` is model + print bed. Like the
+   * slicers, the target may not wander further than 1.5× the scene box (you can't pan the model out of reach)
+   * and zooming out stops at about twice the distance that shows the whole scene.
+   */
+  setScene(extents: THREE.Box3, scene: THREE.Box3, reducedMotion: boolean): void {
     this.extents = extents.clone();
-    this.sceneRadius = sceneRadius;
-    this.maxDist = Math.max(sceneRadius * 12, 3000);
+    const sphere = scene.getBoundingSphere(new THREE.Sphere());
+    this.sceneRadius = sphere.radius;
+    const c = scene.getCenter(new THREE.Vector3());
+    const half = scene.getSize(new THREE.Vector3()).multiplyScalar(0.75).addScalar(10);
+    this.bounds = new THREE.Box3(c.clone().sub(half), c.clone().add(half));
+    this.maxDist = (2 * sphere.radius) / Math.sin(THREE.MathUtils.degToRad(this.fov) / 2);
     this.reducedMotion = reducedMotion;
+    this.dist = Math.min(this.dist, this.maxDist);
+    this.target.clamp(this.bounds.min, this.bounds.max);
     this.apply();
   }
 
@@ -174,6 +187,10 @@ export class CadNav {
     if (s.phi !== undefined) this.phi = THREE.MathUtils.clamp(s.phi, -PHI_MAX, PHI_MAX);
     if (s.dist !== undefined) this.dist = THREE.MathUtils.clamp(s.dist, this.minDist, this.maxDist);
     this.apply();
+  }
+
+  private clampTarget(): void {
+    if (this.bounds) this.target.clamp(this.bounds.min, this.bounds.max);
   }
 
   /** Writes the view into both cameras and notifies listeners. */
@@ -226,6 +243,7 @@ export class CadNav {
         .setFromAxisAngle(Z, dTheta)
         .multiply(new THREE.Quaternion().setFromAxisAngle(right, -dPhi));
       this.target.sub(pivot).applyQuaternion(q).add(pivot);
+      this.clampTarget();
     }
     this.theta += dTheta;
     this.phi = newPhi;
@@ -238,6 +256,7 @@ export class CadNav {
     const { right, up } = this.basis();
     const k = this.unitsPerPixel();
     this.target.addScaledVector(right, -dxPx * k).addScaledVector(up, dyPx * k);
+    this.clampTarget();
     this.apply();
   }
 
@@ -247,6 +266,7 @@ export class CadNav {
     const d = THREE.MathUtils.clamp(this.dist * factor, this.minDist, this.maxDist);
     const s = d / this.dist;
     if (about) this.target.sub(about).multiplyScalar(s).add(about);
+    this.clampTarget();
     this.dist = d;
     this.apply();
   }
