@@ -21,6 +21,8 @@ export type ServerDeps = {
   corsOrigins?: string[];
   logger?: boolean;
   pingMs?: number;
+  /** Agent runs one user may have going at once across all their works (LLM cost guard). */
+  maxRunsPerUser?: number;
 };
 
 declare module "fastify" {
@@ -44,7 +46,22 @@ const EXPORT_FORMATS = new Set(["stl", "3mf", "step", "glb", "obj"]);
 
 export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
   const { store, modeler, worker, events, agents, auth } = deps;
-  const app = Fastify({ logger: deps.logger ?? false, bodyLimit: 2 * 1024 * 1024 });
+  const app = Fastify({
+    logger: deps.logger
+      ? {
+          serializers: {
+            // EventSource puts the bearer token in ?access_token=; keep it out of the logs
+            req: (req: FastifyRequest) => ({
+              method: req.method,
+              url: redactToken(req.url),
+              host: req.hostname,
+              remoteAddress: req.ip,
+            }),
+          },
+        }
+      : false,
+    bodyLimit: 2 * 1024 * 1024,
+  });
   if (deps.corsOrigins?.length) await app.register(cors, { origin: deps.corsOrigins, credentials: true });
 
   app.setErrorHandler((err: Error & { statusCode?: number; code?: string; validation?: unknown }, _req, reply) => {
@@ -73,9 +90,9 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
     return { user, meta };
   }
 
-  async function agentFor(req: FastifyRequest, id: string): Promise<{ meta: ProjectMeta; agent: ProjectAgent }> {
-    const { meta } = await projectFor(req, id);
-    return { meta, agent: await agents.get(id) };
+  async function agentFor(req: FastifyRequest, id: string): Promise<{ user: User; meta: ProjectMeta; agent: ProjectAgent }> {
+    const { user, meta } = await projectFor(req, id);
+    return { user, meta, agent: await agents.get(id) };
   }
 
   async function projectView(meta: ProjectMeta, agent: ProjectAgent): Promise<Project> {
@@ -118,6 +135,19 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
       printer: p.default_printer ?? p.printers[0]?.id ?? "bambu_p1s",
       material: p.materials.find((m) => m.id.toLowerCase() === "pla")?.id ?? p.materials[0]?.id ?? "PLA",
     };
+  }
+
+  // per-user concurrent runs: userId -> project ids where that user started a run
+  const userRuns = new Map<string, Set<string>>();
+  async function reserveRun(user: User, projectId: string) {
+    const max = deps.maxRunsPerUser ?? 3;
+    const set = userRuns.get(user.id) ?? new Set<string>();
+    for (const pid of set) if (!(await agents.peek(pid))?.running) set.delete(pid);
+    if (set.size >= max && !set.has(projectId))
+      throw new HttpError(429, "too_many_runs", `at most ${max} agent runs at a time; wait for one to finish or abort it`);
+    // claimed synchronously after the check; a claim whose run did not start is pruned on the next call
+    set.add(projectId);
+    userRuns.set(user.id, set);
   }
 
   const P = "/api/agent";
@@ -195,7 +225,7 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
   });
 
   app.post<{ Params: { id: string } }>(`${P}/projects/:id/messages`, async (req, reply) => {
-    const { agent } = await agentFor(req, req.params.id);
+    const { user, agent } = await agentFor(req, req.params.id);
     const b = (req.body ?? {}) as { text?: string; selection?: { part?: string; point_mm?: { x: number; y: number; z: number } } };
     const text = (b.text ?? "").trim();
     if (!text) throw new HttpError(400, "bad_request", "text is required");
@@ -211,6 +241,7 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
         .join(", ");
       prompt += `\n\n[The user selected ${where} in the 3D view.]`;
     }
+    await reserveRun(user, req.params.id);
     const run_id = agent.startChat(prompt, /^(修复|fix)/i.test(text) ? "fix" : "chat");
     reply.code(202);
     return { run_id };
@@ -224,11 +255,12 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
 
   // ---------------------------------------------------------------- SSE
   app.get<{ Params: { id: string } }>(`${P}/projects/:id/events`, async (req, reply) => {
-    const { meta, agent } = await agentFor(req, req.params.id);
+    const { user, meta, agent } = await agentFor(req, req.params.id);
     const project = await projectView(meta, agent);
     reply.hijack();
     const res = reply.raw;
     res.writeHead(200, {
+      ...(reply.getHeaders() as Record<string, string>), // CORS headers set by @fastify/cors (hijack skips them otherwise)
       "content-type": "text/event-stream; charset=utf-8",
       "cache-control": "no-cache, no-transform",
       connection: "keep-alive",
@@ -240,8 +272,12 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
     send("hello", { project });
     const unsubscribe = events.subscribe(meta.id, (e) => send(e.type, e.data));
     const ping = setInterval(() => send("ping", {}), deps.pingMs ?? 20_000);
+    // End the stream when the access token expires, so a revoked session or lost access to the work
+    // cannot keep reading events; EventSource reconnects with a fresh token and is re-authorized.
+    const expiry = user.exp ? setTimeout(() => res.end(), Math.min(2 ** 31 - 1, Math.max(0, user.exp * 1000 - Date.now()))) : undefined;
     const close = () => {
       clearInterval(ping);
+      if (expiry) clearTimeout(expiry);
       unsubscribe();
     };
     req.raw.on("close", close);
@@ -402,10 +438,11 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
 
   // ---------------------------------------------------------------- branches & candidates
   app.post<{ Params: { id: string } }>(`${P}/projects/:id/candidates`, async (req, reply) => {
-    const { agent } = await agentFor(req, req.params.id);
+    const { user, agent } = await agentFor(req, req.params.id);
     const b = (req.body ?? {}) as { count?: number; brief?: string };
     const count = b.count ?? 3;
     if (!Number.isInteger(count) || count < 2 || count > 4) throw new HttpError(400, "bad_request", "count must be 2..4");
+    await reserveRun(user, req.params.id);
     const r = agent.startCandidates(count, b.brief?.slice(0, 2000));
     reply.code(202);
     return { group: r.group, run_id: r.run_id };
@@ -480,6 +517,10 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
   });
 
   return app;
+}
+
+export function redactToken(url: string): string {
+  return url.replace(/([?&]access_token=)[^&]*/g, "$1[redacted]");
 }
 
 function clamp(n: number, lo: number, hi: number) {

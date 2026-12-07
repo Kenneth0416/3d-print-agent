@@ -12,6 +12,8 @@ export type Config = {
   model: { provider: string; id: string };
   thinking: "off" | "minimal" | "low" | "medium" | "high" | "xhigh";
   corsOrigins: string[];
+  maxRunsPerUser: number;
+  maxRunMs: number;
 };
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
@@ -27,6 +29,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     jwtAudience: env.JWT_AUDIENCE ?? "forma",
     model: { provider, id: rest.join("/") || "claude-sonnet-5-5" },
     thinking: (env.FORMA_THINKING as Config["thinking"]) ?? "medium",
+    maxRunsPerUser: Number(env.MAX_RUNS_PER_USER ?? 3),
+    maxRunMs: Number(env.MAX_RUN_MINUTES ?? 30) * 60_000,
     corsOrigins: (env.CORS_ORIGINS ?? "").split(",").map((s) => s.trim()).filter(Boolean),
   };
 }

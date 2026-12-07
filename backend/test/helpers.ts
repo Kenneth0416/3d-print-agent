@@ -12,7 +12,7 @@ import { ProjectStore } from "../src/store/project-store.js";
 import { MockWorkerClient } from "../src/worker/mock.js";
 import type { WorkerClient } from "../src/worker/types.js";
 
-export async function makeApp(opts: { auth?: Auth; proposalTimeoutMs?: number; worker?: WorkerClient } = {}) {
+export async function makeApp(opts: { auth?: Auth; proposalTimeoutMs?: number; worker?: WorkerClient; maxRunsPerUser?: number; maxRunMs?: number } = {}) {
   const dir = await mkdtemp(join(tmpdir(), "forma-backend-"));
   const faux = fauxProvider();
   const modelRuntime = await ModelRuntime.create({ authPath: join(dir, "auth.json"), modelsPath: null, refreshOnCreate: false });
@@ -32,10 +32,11 @@ export async function makeApp(opts: { auth?: Auth; proposalTimeoutMs?: number; w
       thinkingLevel: "off",
       agentDir: join(dir, "pi-agent"),
       proposalTimeoutMs: opts.proposalTimeoutMs ?? 5000,
+      maxRunMs: opts.maxRunMs,
     },
     0,
   );
-  const app = await buildServer({ store, modeler, worker, events, agents, auth: opts.auth ?? new DevAuth(), modelName: "faux/faux-1" });
+  const app = await buildServer({ store, modeler, worker, events, agents, auth: opts.auth ?? new DevAuth(), modelName: "faux/faux-1", maxRunsPerUser: opts.maxRunsPerUser });
   const log: ServerEvent[] = [];
   const watch = (projectId: string) => events.subscribe(projectId, (e) => log.push(e));
   return {

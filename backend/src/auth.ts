@@ -1,6 +1,6 @@
 import { createRemoteJWKSet, jwtVerify, type JWTVerifyGetKey } from "jose";
 
-export type User = { id: string; handle?: string; role?: string; token?: string };
+export type User = { id: string; handle?: string; role?: string; token?: string; /** token expiry, epoch seconds */ exp?: number };
 
 export class AuthError extends Error {
   constructor(
@@ -36,7 +36,7 @@ export class PlatformAuth implements Auth {
 
   constructor(
     private platformUrl: string,
-    private opts: { issuer: string; audience: string; cacheMs?: number; jwks?: JWTVerifyGetKey; fetch?: typeof fetch },
+    private opts: { issuer: string; audience: string; cacheMs?: number; timeoutMs?: number; jwks?: JWTVerifyGetKey; fetch?: typeof fetch },
   ) {
     this.platformUrl = platformUrl.replace(/\/+$/, "");
     this.jwks = opts.jwks ?? createRemoteJWKSet(new URL(`${this.platformUrl}/.well-known/jwks.json`));
@@ -56,6 +56,7 @@ export class PlatformAuth implements Auth {
         handle: typeof payload.handle === "string" ? payload.handle : undefined,
         role: typeof payload.role === "string" ? payload.role : undefined,
         token,
+        exp: payload.exp,
       };
     } catch (e) {
       throw new AuthError(401, `invalid token: ${(e as Error).message}`);
@@ -75,16 +76,28 @@ export class PlatformAuth implements Auth {
     try {
       res = await f(`${this.platformUrl}/api/works/${encodeURIComponent(workId)}`, {
         headers: { authorization: `Bearer ${user.token}` },
+        redirect: "error", // never carry the user's token anywhere but the configured platform
+        signal: AbortSignal.timeout(this.opts.timeoutMs ?? 5000),
       });
     } catch (e) {
       throw Object.assign(new Error(`platform unreachable: ${(e as Error).message}`), { statusCode: 502 });
     }
-    let ok = res.status === 200;
-    if (ok) {
+    let ok: boolean;
+    if (res.status === 200) {
       const body = (await res.json().catch(() => ({}))) as { canEdit?: boolean };
-      if (body.canEdit === false) ok = false;
+      ok = body.canEdit !== false;
     } else if (res.status === 401) {
       throw new AuthError(401, "platform rejected the token");
+    } else if (res.status === 403 || res.status === 404) {
+      ok = false;
+    } else {
+      // platform error (5xx, 429, ...): not an answer about access, so do not cache it as "not found"
+      throw Object.assign(new Error(`platform returned HTTP ${res.status} for the work access check`), { statusCode: 502 });
+    }
+    if (this.cache.size >= 10_000) {
+      const now = Date.now();
+      for (const [k, v] of this.cache) if (now - v.at >= ttl) this.cache.delete(k);
+      if (this.cache.size >= 10_000) this.cache.clear();
     }
     this.cache.set(key, { ok, at: Date.now() });
     if (!ok) throw new AuthError(404, "work not found");

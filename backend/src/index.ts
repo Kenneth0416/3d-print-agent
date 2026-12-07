@@ -45,6 +45,7 @@ async function main() {
     model,
     thinkingLevel: cfg.thinking,
     agentDir,
+    maxRunMs: cfg.maxRunMs,
   });
   const auth = cfg.authEnabled
     ? new PlatformAuth(cfg.platformUrl, { issuer: cfg.jwtIssuer, audience: cfg.jwtAudience })
@@ -59,6 +60,7 @@ async function main() {
     auth,
     modelName: `${cfg.model.provider}/${cfg.model.id}`,
     corsOrigins: cfg.corsOrigins,
+    maxRunsPerUser: cfg.maxRunsPerUser,
     logger: true,
   });
   const shutdown = async () => {

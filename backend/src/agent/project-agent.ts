@@ -40,6 +40,8 @@ export type AgentDeps = {
   thinkingLevel?: "off" | "minimal" | "low" | "medium" | "high" | "xhigh";
   agentDir: string;
   proposalTimeoutMs?: number;
+  /** Abort a run that is still going after this long (default 30 min). */
+  maxRunMs?: number;
 };
 
 export class BusyError extends Error {
@@ -56,7 +58,7 @@ export class ProjectAgent implements FormaHost {
   private headState: RevDetails = { rev: 0, parent: null, script: "", overrides: {} };
   private candidateCtx?: { group: string; index: number; label: string };
   private proposalWaiters = new Map<string, (s: SpecProposal["status"]) => void>();
-  private run?: { id: string; kind: RunKind; aborted: boolean };
+  private run?: { id: string; kind: RunKind; aborted: boolean; timer?: NodeJS.Timeout };
   private currentMessageId?: string;
   private toolArgs = new Map<string, Record<string, unknown>>();
   private unsubscribe?: () => void;
@@ -82,14 +84,22 @@ export class ProjectAgent implements FormaHost {
     const sessionDir = this.store.sessionDir(this.projectId);
     const existing = await this.store.hasSessionFile(this.projectId);
     const sessionManager = existing ? SessionManager.open(existing, sessionDir, cwd) : SessionManager.create(cwd, sessionDir);
+    const settingsManager = SettingsManager.inMemory({
+      compaction: { enabled: true },
+      retry: { enabled: true, maxRetries: 2 },
+    });
+    // Only the inline forma extension: no discovery from agentDir/extensions or <cwd>/.pi/extensions,
+    // no settings.json packages (in-memory settings), no built-ins (mcp, codemode, tool-search).
     const resourceLoader = new DefaultResourceLoader({
       cwd,
       agentDir: this.deps.agentDir,
+      settingsManager,
+      noExtensions: true,
       noSkills: true,
       noPromptTemplates: true,
       noThemes: true,
       noContextFiles: true,
-      disabledBuiltinExtensions: ["mcp", "codemode", "tool_search"],
+      disabledBuiltinExtensions: ["mcp", "codemode", "tool-search", "llama.cpp"],
       systemPrompt: BASE_SYSTEM_PROMPT,
       extensionFactories: [{ name: "forma", factory: createFormaExtension(this) } as never],
     });
@@ -102,10 +112,7 @@ export class ProjectAgent implements FormaHost {
       modelRuntime: this.deps.modelRuntime,
       resourceLoader,
       sessionManager,
-      settingsManager: SettingsManager.inMemory({
-        compaction: { enabled: true },
-        retry: { enabled: true, maxRetries: 2 },
-      }),
+      settingsManager,
       noTools: "builtin",
     });
     this.session = session;
@@ -115,6 +122,7 @@ export class ProjectAgent implements FormaHost {
   }
 
   dispose() {
+    if (this.run) clearTimeout(this.run.timer);
     this.unsubscribe?.();
     for (const w of this.proposalWaiters.values()) w("pending");
     this.session?.dispose();
@@ -340,7 +348,7 @@ export class ProjectAgent implements FormaHost {
   startChat(text: string, kind: RunKind = "chat"): string {
     if (this.run || this.mutating || this.session.isStreaming) throw new BusyError();
     const id = randomUUID();
-    this.run = { id, kind, aborted: false };
+    this.run = { id, kind, aborted: false, timer: this.runTimer() };
     this.events.emit(this.projectId, "run_start", { run_id: id, kind });
     void this.session
       .prompt(text, { expandPromptTemplates: false })
@@ -354,7 +362,7 @@ export class ProjectAgent implements FormaHost {
     if (this.run || this.mutating || this.session.isStreaming) throw new BusyError();
     const id = randomUUID();
     const group = randomUUID().slice(0, 8);
-    this.run = { id, kind: "candidates", aborted: false };
+    this.run = { id, kind: "candidates", aborted: false, timer: this.runTimer() };
     this.events.emit(this.projectId, "run_start", { run_id: id, kind: "candidates" });
     void (async () => {
       const sm = this.session.sessionManager;
@@ -387,6 +395,13 @@ export class ProjectAgent implements FormaHost {
     return { run_id: id, group };
   }
 
+  /** Runs keep going when the browser goes away; cap their wall-clock time (and LLM spend). */
+  private runTimer(): NodeJS.Timeout {
+    const t = setTimeout(() => void this.abort().catch(() => {}), this.deps.maxRunMs ?? 30 * 60_000);
+    t.unref();
+    return t;
+  }
+
   async abort() {
     if (!this.run) return;
     this.run.aborted = true;
@@ -397,6 +412,7 @@ export class ProjectAgent implements FormaHost {
   private finishRun(id: string, err?: Error) {
     if (this.run?.id !== id) return;
     const aborted = this.run.aborted;
+    clearTimeout(this.run.timer);
     this.run = undefined;
     this.lastUsed = Date.now();
     this.syncFromBranch(this.branch());

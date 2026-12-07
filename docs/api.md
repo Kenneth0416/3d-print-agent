@@ -10,13 +10,15 @@ The backend (`backend/`) runs one pi agent session per work and owns the model s
 
 ## Auth
 
-`Authorization: Bearer <access JWT from platform>` (ES256, `iss: forma-platform`, `aud: forma`, verified against platform `/.well-known/jwks.json`). `EventSource` cannot set headers, so the SSE route also accepts `?access_token=<jwt>`.
+`Authorization: Bearer <access JWT from platform>` (ES256, `iss: forma-platform`, `aud: forma`, verified against platform `/.well-known/jwks.json`). `EventSource` cannot set headers, so the SSE route also accepts `?access_token=<jwt>`. The server ends an SSE stream when its token expires; reconnect with a fresh token.
 
 The backend checks access to a work by calling platform `GET /api/works/:workId` with the user's bearer token; 200 means the user may edit. Result is cached for 60 s.
 
 Dev mode: `FORMA_AUTH=off` accepts any request as user `dev` and skips the platform check.
 
-Errors: `{ "error": { "code": string, "message": string } }` with 400 / 401 / 403 / 404 / 409 (agent busy, stale `base_rev`) / 422 (model failed to evaluate) / 502 (worker down).
+Errors: `{ "error": { "code": string, "message": string } }` with 400 / 401 / 403 / 404 / 409 (agent busy, stale `base_rev`) / 422 (model failed to evaluate) / 429 `too_many_runs` (the user already has `MAX_RUNS_PER_USER`, default 3, agent runs going on other works) / 502 (worker or platform down).
+
+A run is aborted after `MAX_RUN_MINUTES` (default 30).
 
 ## Ids
 
