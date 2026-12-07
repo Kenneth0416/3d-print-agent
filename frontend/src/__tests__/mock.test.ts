@@ -150,3 +150,13 @@ describe('review fixes', () => {
     expect((await mockWorkbench.getProject(p.id)).head.params.find((x) => x.name === 'L')?.locked).toBe(false);
   });
 });
+
+describe('load', () => {
+  it('commits an external script as the new head', async () => {
+    const p = await mockWorkbench.getProject('demo-load');
+    const r = await mockWorkbench.load(p.id, { script: p.head.script.replace('H = 40', 'H = 70'), note: '载入版本 #3' });
+    expect(r.parent).toBe(p.head.rev);
+    expect(r.stats.bbox_mm[2]).toBe(75);
+    await expect(mockWorkbench.load(p.id, { script: 'nonsense' })).rejects.toMatchObject({ status: 422 });
+  });
+});

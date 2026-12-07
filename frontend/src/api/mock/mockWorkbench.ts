@@ -340,6 +340,21 @@ class MockWorkbench implements WorkbenchApi {
     return structuredClone(r);
   }
 
+  async load(id: string, input: { script: string; overrides?: Record<string, number>; spec?: Spec; note?: string }) {
+    const p = this.get(id);
+    if (p.running) throw new ApiError(409, 'busy', 'AI 正在运行');
+    const dims = dimsFromScript(input.script);
+    if (!dims) throw new ApiError(422, 'eval_failed', '脚本无法求值');
+    if (input.spec) {
+      p.spec = { ...structuredClone(input.spec), version: p.spec.version + 1 };
+      this.emit(id, { type: 'spec', spec: structuredClone(p.spec) });
+    }
+    const h = this.head(p);
+    const r = this.makeRevision(p, { ...dims, ...(input.overrides ?? {}) } as BracketDims, { parent: h.rev, branch: h.branch_id, source: 'user', note: input.note ?? '载入版本' });
+    this.commit(p, r);
+    return structuredClone(r);
+  }
+
   async check(id: string, rev?: number): Promise<CheckReport> {
     const p = this.get(id);
     const r = rev === undefined ? this.head(p) : p.revisions.find((x) => x.rev === rev)!;

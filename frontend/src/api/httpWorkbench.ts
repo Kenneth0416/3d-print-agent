@@ -21,6 +21,7 @@ export const httpWorkbench: WorkbenchApi = {
   revisions: (id) => request(`${P(id)}/revisions`),
   revision: (id, rev) => request(`${P(id)}/revisions/${rev}`),
   setParams: (id, base_rev, values) => request<Revision>(`${P(id)}/params`, { body: { base_rev, values } }),
+  load: (id, input) => request<Revision>(`${P(id)}/load`, { body: input }),
   revert: (id, rev) => request(`${P(id)}/revert`, { body: { rev } }),
   check: (id, rev) => request(`${P(id)}/check`, { body: rev === undefined ? {} : { rev } }),
   putSpec: (id, spec) => request(`${P(id)}/spec`, { method: 'PUT', body: spec }),

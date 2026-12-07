@@ -55,6 +55,8 @@ export interface WorkbenchApi {
   revision(id: string, rev: number): Promise<Revision>;
   setParams(id: string, base_rev: number, values: Record<string, number>): Promise<Revision>;
   revert(id: string, rev: number): Promise<Revision>;
+  /** Commits an external script (e.g. a restored platform version) as the new head. */
+  load(id: string, input: { script: string; overrides?: Record<string, number>; spec?: Spec; note?: string }): Promise<Revision>;
   check(id: string, rev?: number): Promise<CheckReport>;
   putSpec(id: string, spec: Spec): Promise<{ spec: Spec }>;
   answerProposal(id: string, pid: string, accept: boolean): Promise<{ spec: Spec; proposal: SpecProposal }>;

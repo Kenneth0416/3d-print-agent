@@ -66,7 +66,7 @@ interface State {
   /** Comparison view: candidate group or arbitrary versions (UI). */
   comparing: { revs: number[]; group?: string } | null;
 
-  open(id: string, opts?: { title?: string; printer?: string; material?: string; prompt?: string; script?: string; spec?: Spec }): Promise<void>;
+  open(id: string, opts?: { title?: string; printer?: string; material?: string; prompt?: string; script?: string; spec?: Spec; savedAt?: string; savedLabel?: string }): Promise<void>;
   close(): void;
   send(text: string): Promise<void>;
   abort(): Promise<void>;
@@ -218,6 +218,19 @@ export const useWorkbench = create<State>((set, get) => {
         await refreshRevisions();
         if (stale()) return;
         unsubscribe = workbench.subscribe(id, onEvent, (c) => set({ connection: c }));
+        // A platform version restored after the agent's head (My works → 版本历史 → 恢复): load it.
+        if (opts?.script && opts.savedAt && project.head.rev > 0 && !project.running && opts.script !== project.head.script && Date.parse(opts.savedAt) > Date.parse(project.head.created_at)) {
+          try {
+            const r = await workbench.load(id, { script: opts.script, spec: opts.spec, note: `载入${opts.savedLabel ?? '保存的版本'}` });
+            if (stale()) return;
+            set((s) => ({ project: s.project ? { ...s.project, head: r, spec: opts.spec ? { ...opts.spec, version: s.project.spec.version + 1 } : s.project.spec } : s.project, viewRev: r }));
+            if (opts.spec) set({ project: await workbench.getProject(id) });
+            await refreshRevisions();
+            toast(`已载入${opts.savedLabel ?? '保存的版本'}`);
+          } catch (e) {
+            toast(`未能载入保存的版本：${errMsg(e)}`, 'error');
+          }
+        }
         // First prompt typed on /new: send it once the empty project is open.
         if (opts?.prompt && project.head.rev === 0 && !messages.length && !project.running) await get().send(opts.prompt);
       } catch (e) {

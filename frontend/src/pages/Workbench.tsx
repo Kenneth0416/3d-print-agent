@@ -51,7 +51,7 @@ export default function Workbench() {
         // Seed a new agent project from the work's saved version (import, duplicate, remix).
         const v = w.currentVersion;
         const spec = v && Array.isArray((v.spec as { dimensions?: unknown }).dimensions) ? (v.spec as unknown as Spec) : undefined;
-        return { title: w.title, script: v?.script || undefined, spec };
+        return { title: w.title, script: v?.script || undefined, spec, savedAt: v?.createdAt, savedLabel: v ? `版本 #${v.number}` : undefined };
       })
       .catch(() => ({ title: undefined }))
       .then((seed) => {
