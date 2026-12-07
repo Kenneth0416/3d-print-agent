@@ -738,7 +738,7 @@ pub fn render(body: &[u8]) -> JobResponse {
                 Err(e) => return e,
             };
             let rep = input.audit(printer, material, &DfmOptions::default());
-            input.render_heatmap_png(&rep, size).map_err(|e| e.to_string())
+            render_heatmap_view(&input, &rep, &req.view, size)
         }
         Some(other) => return bad(format!("unknown overlay '{other}' (dfm)")),
     };
@@ -749,6 +749,20 @@ pub fn render(body: &[u8]) -> JobResponse {
         ),
         Err(e) => JobResponse::error(422, "render", e),
     }
+}
+
+/// DFM heatmap rendered from the requested camera (forma-print itself only offers the quad view).
+fn render_heatmap_view(input: &LoadedInput, rep: &DfmReport, view: &str, size: usize) -> Result<Vec<u8>, String> {
+    let mesh = input.to_merged_mesh();
+    if rep.face_severities.len() != mesh.faces.len() {
+        return Err("DFM face severities do not match the mesh".into());
+    }
+    let diag = forma_print::build_heatmap_mesh(&mesh, &rep.face_severities);
+    let view = view.trim().to_ascii_lowercase();
+    if !matches!(view.as_str(), "quad" | "iso" | "front" | "back" | "left" | "right" | "top") {
+        return Err(format!("unknown view '{view}' (quad, iso, front, back, left, right, top)"));
+    }
+    forma_core::render::render_view_png_bytes(&diag, size, &view)
 }
 
 // ---------------------------------------------------------------------------------------------

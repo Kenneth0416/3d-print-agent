@@ -197,8 +197,13 @@ fn render_endpoint() {
     assert_eq!(v["mime"], "image/png");
     let (st, v) = call(jobs::render, json!({ "script": BOX_LID, "view": "sideways" }));
     assert_eq!(st, 422, "{v}");
-    let (st, v) = call(jobs::render, json!({ "script": BOX_LID, "overlay": "dfm", "printer": "p1s" }));
-    assert_eq!(st, 200, "{v}");
+    let (st, top) = call(jobs::render, json!({ "script": BOX_LID, "overlay": "dfm", "printer": "p1s", "view": "top" }));
+    assert_eq!(st, 200, "{top}");
+    let (st, front) = call(jobs::render, json!({ "script": BOX_LID, "overlay": "dfm", "printer": "p1s", "view": "front" }));
+    assert_eq!(st, 200);
+    assert_ne!(top["data_base64"], front["data_base64"], "DFM overlay must honour the view");
+    let (st, _) = call(jobs::render, json!({ "script": BOX_LID, "overlay": "dfm", "view": "sideways" }));
+    assert_eq!(st, 422);
 }
 
 #[test]

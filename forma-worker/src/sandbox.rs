@@ -207,6 +207,7 @@ impl Sandbox {
             Err(e) => return JobResponse::error(500, "internal", format!("cannot spawn job: {e}")),
         };
 
+        let child_pid = child.id();
         let mut stdin = child.stdin.take();
         let mut stdout = child.stdout.take();
         let mut stderr = child.stderr.take();
@@ -220,6 +221,16 @@ impl Sandbox {
             let read_out = async {
                 if let Some(s) = stdout.as_mut() {
                     let _ = s.take(MAX_OUTPUT_BYTES as u64 + 1).read_to_end(&mut out).await;
+                    if out.len() > MAX_OUTPUT_BYTES {
+                        // Stop reading → the child would block on a full pipe forever; kill it
+                        // now so stderr reaches EOF and wait() returns.
+                        if let Some(pid) = child_pid {
+                            // SAFETY: plain syscall on our own unreaped child's pid.
+                            unsafe {
+                                libc::kill(pid as libc::pid_t, libc::SIGKILL);
+                            }
+                        }
+                    }
                 }
             };
             let read_err = async {
