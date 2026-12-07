@@ -84,8 +84,9 @@ export class PlatformAuth implements Auth {
     }
     let ok: boolean;
     if (res.status === 200) {
-      const body = (await res.json().catch(() => ({}))) as { canEdit?: boolean };
-      ok = body.canEdit !== false;
+      const body = (await res.json().catch(() => ({}))) as { canEdit?: boolean; deletedAt?: string | null };
+      // works in the owner's trash are still returned (200) but cannot take new versions
+      ok = body.canEdit !== false && !body.deletedAt;
     } else if (res.status === 401) {
       throw new AuthError(401, "platform rejected the token");
     } else if (res.status === 403 || res.status === 404) {
