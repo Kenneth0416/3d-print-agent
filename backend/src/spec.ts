@@ -24,8 +24,18 @@ function isNum(n: unknown): n is number {
 /** Returns a list of problems; empty when the spec is valid. */
 export function validateSpec(spec: Spec): string[] {
   const errs: string[] = [];
+  if (!Array.isArray(spec.dimensions)) errs.push("dimensions must be an array");
+  if (!Array.isArray(spec.mating)) errs.push("mating must be an array");
+  if (!spec.constraints || typeof spec.constraints !== "object") errs.push("constraints must be an object");
+  for (const k of ["purpose", "loads", "notes"] as const) if (typeof spec[k] !== "string") errs.push(`${k} must be a string`);
+  if (errs.length) return errs;
   const ids = new Set<string>();
-  for (const d of spec.dimensions ?? []) {
+  for (const m of spec.mating) if (!m || typeof m.id !== "string") errs.push("mating item without id");
+  for (const d of spec.dimensions) {
+    if (!d || typeof d !== "object") {
+      errs.push("dimension must be an object");
+      continue;
+    }
     if (!d.id) errs.push("dimension without id");
     if (ids.has(d.id)) errs.push(`duplicate dimension id ${d.id}`);
     ids.add(d.id);
@@ -120,10 +130,12 @@ export function acceptanceFrom(spec: Spec, ev: WorkerEvalOk, buildVolume?: Vec3)
   const items: AcceptanceItem[] = [];
   for (const d of spec.dimensions) {
     const expected = `${d.target_mm} ± ${d.tol_mm} mm`;
+    // Use the worker's measurement but judge it against the *current* spec: the checks may have
+    // been sent with an older spec version (spec edited while the eval was in flight).
     const c = byId.get(dimCheckId(d));
-    let measured = c?.measured;
+    let measured = typeof c?.measured === "number" ? c.measured : undefined;
     if (measured === undefined) measured = measureSize(ev, d);
-    const pass = c ? c.pass : measured !== undefined && Math.abs(measured - d.target_mm) <= d.tol_mm + 1e-9;
+    const pass = measured !== undefined && Math.abs(measured - d.target_mm) <= d.tol_mm + 1e-6;
     items.push({
       id: d.id,
       label: d.label,
@@ -131,7 +143,7 @@ export function acceptanceFrom(spec: Spec, ev: WorkerEvalOk, buildVolume?: Vec3)
       pass,
       measured: measured === undefined ? undefined : round(measured),
       expected,
-      message: c?.message ?? (measured === undefined ? `part ${d.measure.part ?? "(all)"} not found` : undefined),
+      message: measured === undefined ? (c?.message ?? `part ${d.measure.part ?? "(all)"} not found`) : undefined,
     });
   }
   if (spec.constraints.watertight) {

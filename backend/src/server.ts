@@ -157,7 +157,7 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
     const meta = (await store.getMeta(id))!;
     const agent = await agents.get(id);
     if (created && body.script?.trim()) {
-      const res = await agent.commitUser({ script: body.script, overrides: {} }, "user", "初始脚本");
+      const res = await agent.commitUser(() => ({ script: body.script!, overrides: {} }), "user", "初始脚本");
       if (!res.ok) throw commitError(res);
     }
     reply.code(created ? 201 : 200);
@@ -299,8 +299,6 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
     const { meta, agent } = await agentFor(req, req.params.id);
     const b = (req.body ?? {}) as { base_rev?: number; values?: Record<string, number> };
     const head = agent.head();
-    if (b.base_rev !== undefined && b.base_rev !== head.rev)
-      throw new HttpError(409, "stale", `base_rev r${b.base_rev} is not the head (r${head.rev})`);
     const values = b.values ?? {};
     if (!Object.keys(values).length) throw new HttpError(400, "bad_request", "values is empty");
     const cur = await revisionOr404(meta.id, head.rev);
@@ -310,7 +308,12 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
       if (typeof v !== "number" || !Number.isFinite(v)) throw new HttpError(400, "bad_request", `${k} must be a number`);
     }
     const note = `参数 ${Object.entries(values).map(([k, v]) => `${k}=${v}`).join(", ")}`;
-    const res = await agent.commitUser({ script: head.script, overrides: { ...head.overrides, ...values } }, "user", note);
+    const res = await agent.commitUser(
+      (h) => ({ script: h.script, overrides: { ...h.overrides, ...values } }),
+      "user",
+      note,
+      b.base_rev ?? head.rev,
+    );
     if (!res.ok) throw commitError(res);
     return modeler.toRevision(meta.id, res.revision, agent.leafId());
   });
@@ -320,7 +323,7 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
     const rev = parseRev((req.body as { rev?: number } | undefined)?.rev);
     const target = await revisionOr404(meta.id, rev);
     if (!target.script) throw new HttpError(400, "bad_request", "cannot revert to the empty model");
-    const res = await agent.commitUser({ script: target.script, overrides: target.overrides }, "revert", `回退到 r${rev}`);
+    const res = await agent.commitUser(() => ({ script: target.script, overrides: target.overrides }), "revert", `回退到 r${rev}`);
     if (!res.ok) throw commitError(res);
     return modeler.toRevision(meta.id, res.revision, agent.leafId());
   });
@@ -344,7 +347,17 @@ export async function buildServer(deps: ServerDeps): Promise<FastifyInstance> {
     const { meta } = await projectFor(req, req.params.id);
     const spec = req.body as Spec;
     if (!spec || typeof spec !== "object") throw new HttpError(400, "bad_request", "spec body required");
-    const merged: Spec = { ...defaultSpec(), ...spec, constraints: { ...defaultSpec().constraints, ...(spec.constraints ?? {}) } };
+    const d = defaultSpec();
+    const merged: Spec = {
+      ...d,
+      ...spec,
+      purpose: spec.purpose ?? d.purpose,
+      loads: spec.loads ?? d.loads,
+      notes: spec.notes ?? d.notes,
+      dimensions: spec.dimensions === undefined ? d.dimensions : spec.dimensions,
+      mating: spec.mating === undefined ? d.mating : spec.mating,
+      constraints: { ...d.constraints, ...(spec.constraints ?? {}) },
+    };
     const errs = validateSpec(merged);
     if (errs.length) throw new HttpError(400, "bad_request", errs.join("; "));
     const next = await store.updateMeta(meta.id, (m) => {

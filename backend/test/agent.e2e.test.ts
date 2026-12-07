@@ -184,6 +184,26 @@ describe("agent backend end-to-end (faux LLM + mock worker)", () => {
     expect(again.statusCode).toBe(409);
   });
 
+  it("overlapping slider commits never silently drop a change", async () => {
+    await createProject(t, "work1", { script: BOX_SCRIPT });
+    const [a, b] = await Promise.all([
+      t.app.inject({ method: "POST", url: `${P}/work1/params`, payload: { base_rev: 1, values: { w: 50 } } }),
+      t.app.inject({ method: "POST", url: `${P}/work1/params`, payload: { base_rev: 1, values: { d: 50 } } }),
+    ]);
+    const codes = [a.statusCode, b.statusCode].sort();
+    expect(codes).toEqual([200, 409]);
+    const proj = (await t.app.inject({ method: "GET", url: `${P}/work1` })).json();
+    expect(proj.head.rev).toBe(2);
+  });
+
+  it("rejects malformed spec collections", async () => {
+    const p = await createProject(t);
+    for (const bad of [{ dimensions: null }, { mating: null }, { dimensions: [null] }]) {
+      const res = await t.app.inject({ method: "PUT", url: `${P}/work1/spec`, payload: { ...p.spec, ...bad } });
+      expect(res.statusCode).toBe(400);
+    }
+  });
+
   it("user spec edits are versioned", async () => {
     const p = await createProject(t);
     const put = await t.app.inject({ method: "PUT", url: `${P}/work1/spec`, payload: { ...p.spec, purpose: "收纳盒" } });

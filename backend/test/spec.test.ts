@@ -40,5 +40,9 @@ describe("spec", () => {
     expect(acc.find((a) => a.id === "build_volume")?.pass).toBe(true);
     expect(formatAcceptance(acc)).toContain("高");
     expect(renderSpecCard(spec, { printer: "p", material: "pla" })).toContain("[LOCKED");
+
+    // checks computed for an older spec are re-judged against the current one
+    const newer = applySpecPatch(spec, { dimensions: [{ id: "w", target_mm: 50 } as never] });
+    expect(acceptanceFrom(newer, ev).find((a) => a.id === "w")).toMatchObject({ pass: false, measured: 40 });
   });
 });

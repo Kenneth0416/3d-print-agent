@@ -250,7 +250,15 @@ export class ProjectAgent implements FormaHost {
 
   /** Switch the active branch to the newest leaf that contains `entryId`. */
   async checkout(entryId: string): Promise<void> {
-    if (this.run) throw new BusyError();
+    this.beginMutation();
+    try {
+      await this.doCheckout(entryId);
+    } finally {
+      this.mutating = false;
+    }
+  }
+
+  private async doCheckout(entryId: string): Promise<void> {
     const sm = this.session.sessionManager;
     if (!sm.getEntry(entryId)) throw Object.assign(new Error("branch not found"), { statusCode: 404 });
     const entries = sm.getEntries() as unknown as EntryLike[];
@@ -278,39 +286,59 @@ export class ProjectAgent implements FormaHost {
   }
 
   // ---------------------------------------------------------------- user-side commits
-  /** Slider commits and reverts from the UI. Recorded in the session as a custom entry the model does not see. */
+  /**
+   * Slider commits and reverts from the UI. Recorded in the session as a custom entry the model does not see.
+   * Serialized with runs, checkouts and other commits: `build` sees the head as it is inside the guard,
+   * and `expectedBase` rejects a commit made against an older head.
+   */
   async commitUser(
-    state: { script: string; overrides: Record<string, number> },
+    build: (head: RevDetails) => { script: string; overrides: Record<string, number> },
     source: RevisionSource,
     note: string,
+    expectedBase?: number,
   ) {
-    if (this.run) throw new BusyError();
-    const res = await this.modeler.commit({
-      projectId: this.projectId,
-      script: state.script,
-      overrides: state.overrides,
-      parent: this.headState.rev,
-      source,
-      note,
-    });
-    if (!res.ok) return res;
-    const r = res.revision;
-    this.session.sessionManager.appendCustomEntry(REV_ENTRY, {
-      rev: r.rev,
-      parent: r.parent,
-      script: r.script,
-      overrides: r.overrides,
-      source,
-    } satisfies RevDetails);
-    this.headState = { rev: r.rev, parent: r.parent, script: r.script, overrides: r.overrides, source };
-    this.events.emit(this.projectId, "revision", { revision: this.modeler.toRevision(this.projectId, r, this.leafId()) });
-    return res;
+    this.beginMutation();
+    try {
+      const head = this.headState;
+      if (expectedBase !== undefined && expectedBase !== head.rev)
+        throw Object.assign(new Error(`base_rev r${expectedBase} is not the head (r${head.rev})`), { statusCode: 409, code: "stale" });
+      const state = build(head);
+      const res = await this.modeler.commit({
+        projectId: this.projectId,
+        script: state.script,
+        overrides: state.overrides,
+        parent: head.rev,
+        source,
+        note,
+      });
+      if (!res.ok) return res;
+      const r = res.revision;
+      this.session.sessionManager.appendCustomEntry(REV_ENTRY, {
+        rev: r.rev,
+        parent: r.parent,
+        script: r.script,
+        overrides: r.overrides,
+        source,
+      } satisfies RevDetails);
+      this.headState = { rev: r.rev, parent: r.parent, script: r.script, overrides: r.overrides, source };
+      this.events.emit(this.projectId, "revision", { revision: this.modeler.toRevision(this.projectId, r, this.leafId()) });
+      return res;
+    } finally {
+      this.mutating = false;
+    }
+  }
+
+  /** One mutation at a time per project: agent runs, user commits, branch checkouts. */
+  private mutating = false;
+  private beginMutation() {
+    if (this.run || this.mutating || this.session.isStreaming) throw new BusyError();
+    this.mutating = true;
   }
 
   // ---------------------------------------------------------------- runs
   /** Start a chat run. Resolves when the run is accepted; the run continues in the background. */
   startChat(text: string, kind: RunKind = "chat"): string {
-    if (this.run || this.session.isStreaming) throw new BusyError();
+    if (this.run || this.mutating || this.session.isStreaming) throw new BusyError();
     const id = randomUUID();
     this.run = { id, kind, aborted: false };
     this.events.emit(this.projectId, "run_start", { run_id: id, kind });
@@ -323,7 +351,7 @@ export class ProjectAgent implements FormaHost {
 
   /** Build `count` structurally different options, each on its own /tree branch from the current point. */
   startCandidates(count: number, brief?: string): { run_id: string; group: string } {
-    if (this.run || this.session.isStreaming) throw new BusyError();
+    if (this.run || this.mutating || this.session.isStreaming) throw new BusyError();
     const id = randomUUID();
     const group = randomUUID().slice(0, 8);
     this.run = { id, kind: "candidates", aborted: false };
