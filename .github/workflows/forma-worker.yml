@@ -1,0 +1,38 @@
+name: forma-worker
+
+on:
+  push:
+    branches: [main]
+    paths: ["forma-worker/**", ".github/workflows/forma-worker.yml"]
+  pull_request:
+    paths: ["forma-worker/**", ".github/workflows/forma-worker.yml"]
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: forma-worker
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: forma-worker
+      - run: cargo clippy --release --all-targets --locked -- -D warnings
+      - run: cargo test --release --locked
+
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t forma-worker forma-worker/
+      - name: smoke test
+        run: |
+          docker run -d --name fw -p 8090:8090 --read-only --cap-drop=ALL \
+            --security-opt no-new-privileges --pids-limit=128 forma-worker
+          for i in $(seq 1 20); do curl -sf localhost:8090/health && break; sleep 1; done
+          curl -sf localhost:8090/v1/eval -d '{"script":"a = box(10,20,30)"}' | grep -q '"ok":true'
+          docker rm -f fw

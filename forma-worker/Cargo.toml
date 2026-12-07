@@ -1,0 +1,38 @@
+[package]
+name = "forma-worker"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.82"
+license = "GPL-3.0-or-later"
+description = "Sandboxed, stateless HTTP worker that evaluates Forma-Pipe scripts (forma), runs DFM checks and exports printable files"
+publish = false
+
+[[bin]]
+name = "forma-worker"
+path = "src/main.rs"
+
+[lib]
+name = "forma_worker"
+path = "src/lib.rs"
+
+[dependencies]
+# forma is pinned to an exact commit so geometry results are reproducible.
+forma-core = { git = "https://github.com/wrong-nebula/forma", rev = "48d3a9879a6b3662c47b7647edee0e91d1ef3d6c" }
+forma-lang = { git = "https://github.com/wrong-nebula/forma", rev = "48d3a9879a6b3662c47b7647edee0e91d1ef3d6c" }
+forma-print = { git = "https://github.com/wrong-nebula/forma", rev = "48d3a9879a6b3662c47b7647edee0e91d1ef3d6c" }
+forma-cad = { git = "https://github.com/wrong-nebula/forma", rev = "48d3a9879a6b3662c47b7647edee0e91d1ef3d6c" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "query", "tokio"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "process", "io-util", "time", "sync", "signal", "net"] }
+base64 = "0.22"
+sha2 = "0.10"
+libc = "0.2"
+
+[dev-dependencies]
+tower = { version = "0.5", features = ["util"] }
+http-body-util = "0.1"
+
+[profile.release]
+lto = "thin"
+codegen-units = 4
