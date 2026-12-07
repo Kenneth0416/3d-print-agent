@@ -4,6 +4,7 @@ import type { Ctx } from '../context.js';
 import { randomToken } from '../lib/crypto.js';
 import { notFound } from '../lib/errors.js';
 import { startSession } from '../lib/sessions.js';
+import { markEmailVerified } from '../lib/emailTokens.js';
 
 interface Profile {
   id: string;
@@ -162,6 +163,7 @@ export async function oauthCallback(ctx: Ctx, req: FastifyRequest, reply: Fastif
         .returning('id')
         .executeTakeFirstOrThrow();
       userId = u.id;
+      if (prof.emailVerified) await markEmailVerified(ctx, userId);
     }
     await ctx.db.insertInto('oauth_accounts').values({ provider: p.id, provider_user_id: prof.id, user_id: userId }).execute();
   }

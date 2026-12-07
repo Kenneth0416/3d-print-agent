@@ -5,7 +5,7 @@ import type { Ctx } from '../context.js';
 import { requireUser } from '../context.js';
 import { badRequest, notFound } from '../lib/errors.js';
 import { serializeFile, serializeVersion, serializeVersionMeta, serializeWork } from '../lib/serialize.js';
-import { parse } from '../lib/validate.js';
+import { boolQuery, parse } from '../lib/validate.js';
 import {
   addVersion,
   copyVersionFiles,
@@ -30,7 +30,7 @@ const listQuery = z.object({
   q: z.string().max(100).optional(),
   sort: z.enum(['updated', 'created', 'title']).default('updated'),
   visibility: z.enum(['private', 'unlisted', 'public']).optional(),
-  trash: z.coerce.boolean().default(false),
+  trash: boolQuery,
   limit: z.coerce.number().int().min(1).max(100).default(24),
   cursor: z.string().optional(),
 });
@@ -163,7 +163,7 @@ export const workRoutes = (ctx: Ctx) => async (app: FastifyInstance) => {
   app.delete('/:id', async (req, reply) => {
     const me = requireUser(req);
     const { id } = req.params as { id: string };
-    const { permanent } = parse(z.object({ permanent: z.coerce.boolean().default(false) }), req.query);
+    const { permanent } = parse(z.object({ permanent: boolQuery }), req.query);
     const w = await getOwnedWork(ctx, id, me.sub, { includeDeleted: true });
     if (permanent) await purgeWork(ctx, w.id);
     else await db.updateTable('works').set({ deleted_at: new Date() }).where('id', '=', id).execute();

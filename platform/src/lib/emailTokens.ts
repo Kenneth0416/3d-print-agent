@@ -28,6 +28,20 @@ export async function consumeEmailToken(ctx: Ctx, token: string, kind: Kind) {
   return row.user_id;
 }
 
+/** Marks the email verified and applies ADMIN_EMAILS promotion (only ever on a verified address). */
+export async function markEmailVerified(ctx: Ctx, userId: string) {
+  const u = await ctx.db
+    .updateTable('users')
+    .set({ email_verified_at: new Date() })
+    .where('id', '=', userId)
+    .returning(['email', 'role'])
+    .executeTakeFirstOrThrow();
+  const admins = ctx.cfg.ADMIN_EMAILS.split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
+  if (u.role === 'user' && admins.includes(u.email.toLowerCase())) {
+    await ctx.db.updateTable('users').set({ role: 'admin' }).where('id', '=', userId).execute();
+  }
+}
+
 export async function sendVerifyEmail(ctx: Ctx, userId: string, email: string) {
   const token = await createEmailToken(ctx, userId, 'verify_email');
   await ctx.mailer.send({

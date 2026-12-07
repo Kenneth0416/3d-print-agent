@@ -32,6 +32,8 @@ CREATE TABLE sessions (
   id            uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   user_id       uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   refresh_hash  text NOT NULL,
+  previous_hash text,                           -- hash before the last rotation (concurrent-refresh grace)
+  rotated_at    timestamptz,
   user_agent    text NOT NULL DEFAULT '',
   ip            text NOT NULL DEFAULT '',
   created_at    timestamptz NOT NULL DEFAULT now(),

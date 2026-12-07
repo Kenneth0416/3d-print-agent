@@ -20,4 +20,8 @@ export const handleSchema = z
   .max(30)
   .regex(/^[a-zA-Z0-9_](?:[a-zA-Z0-9_-]*[a-zA-Z0-9_])?$/, 'letters, digits, _ and - only');
 export const passwordSchema = z.string().min(8).max(200);
+export const boolQuery = z
+  .enum(['true', 'false', '1', '0'])
+  .optional()
+  .transform((v) => v === 'true' || v === '1');
 export const emailSchema = z.string().trim().toLowerCase().email().max(254);

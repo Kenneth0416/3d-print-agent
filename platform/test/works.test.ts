@@ -103,7 +103,9 @@ describe('works', () => {
     expect(dup.currentVersion.files.length).toBe(2);
     expect(dup.currentVersion.params).toEqual({ w: 50 });
 
-    expect((await t.app.inject({ method: 'DELETE', url: `/api/works/${dup.id}`, headers: a.h })).statusCode).toBe(204);
+    expect((await t.app.inject({ method: 'DELETE', url: `/api/works/${dup.id}?permanent=false`, headers: a.h })).statusCode).toBe(204);
+    expect((await t.app.inject({ url: '/api/works?trash=false', headers: a.h })).json().items.map((w: { id: string }) => w.id)).not.toContain(dup.id);
+    expect((await t.app.inject({ method: 'DELETE', url: `/api/works/${dup.id}?permanent=maybe`, headers: a.h })).statusCode).toBe(400);
     const trash = (await t.app.inject({ url: '/api/works?trash=true', headers: a.h })).json().items;
     expect(trash.map((w: { id: string }) => w.id)).toEqual([dup.id]);
     await t.app.inject({ method: 'POST', url: `/api/works/${dup.id}/restore`, headers: a.h });

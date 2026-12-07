@@ -178,6 +178,13 @@ describe('community', () => {
     expect((await t.app.inject({ url: '/api/me', headers: author.h })).statusCode).toBe(401);
     await t.app.inject({ method: 'POST', url: `/api/admin/users/${author.user.id}/unsuspend`, headers: mod.h });
     expect(await inGallery(workId)).toBe(true);
+    // moderators cannot suspend staff, directly or via a report
+    const admin = await register(t.app, 'chief');
+    await t.ctx.db.updateTable('users').set({ role: 'admin' }).where('id', '=', admin.user.id).execute();
+    expect((await t.app.inject({ method: 'POST', url: `/api/admin/users/${admin.user.id}/suspend`, headers: mod.h })).statusCode).toBe(403);
+    const rep = (await t.app.inject({ method: 'POST', url: '/api/community/reports', headers: mod.h, payload: { targetType: 'user', targetId: admin.user.id, reason: 'other' } })).json();
+    expect((await t.app.inject({ method: 'POST', url: `/api/admin/reports/${rep.id}/resolve`, headers: mod.h, payload: { status: 'actioned', action: 'suspend_user' } })).statusCode).toBe(403);
+    expect((await t.app.inject({ url: '/api/me', headers: admin.h })).statusCode).toBe(200);
     // only admins change roles
     expect((await t.app.inject({ method: 'PATCH', url: `/api/admin/users/${fan.user.id}/role`, headers: mod.h, payload: { role: 'admin' } })).statusCode).toBe(403);
   });

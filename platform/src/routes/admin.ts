@@ -2,7 +2,7 @@ import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import type { Ctx } from '../context.js';
 import { requireRole } from '../context.js';
-import { badRequest, notFound } from '../lib/errors.js';
+import { badRequest, forbidden, notFound } from '../lib/errors.js';
 import { serializeUserPublic } from '../lib/serialize.js';
 import { parse, uuid } from '../lib/validate.js';
 import { recountComments } from './community.js';
@@ -34,13 +34,17 @@ export const adminRoutes = (ctx: Ctx) => async (app: FastifyInstance) => {
     await recountComments(db, [c.work_id]);
     await log(actor, hidden ? 'hide_comment' : 'unhide_comment', 'comment', id, reason);
   }
-  async function setUserStatus(actor: string, id: string, status: 'active' | 'suspended', reason = '') {
+  async function setUserStatus(actor: { sub: string; role: string }, id: string, status: 'active' | 'suspended', reason = '') {
+    const target = await db.selectFrom('users').select('role').where('id', '=', id).executeTakeFirst();
+    if (!target) throw notFound('User');
+    if (target.role !== 'user' && actor.role !== 'admin') throw forbidden('Only admins can suspend or unsuspend staff');
+    if (id === actor.sub) throw badRequest('bad_target', 'You cannot change your own status');
     const r = await db.updateTable('users').set({ status, updated_at: new Date() }).where('id', '=', id).where('status', '!=', 'deleted').executeTakeFirst();
     if (!Number(r.numUpdatedRows)) throw notFound('User');
     if (status === 'suspended') {
       await db.updateTable('sessions').set({ revoked_at: new Date() }).where('user_id', '=', id).where('revoked_at', 'is', null).execute();
     }
-    await log(actor, status === 'suspended' ? 'suspend_user' : 'unsuspend_user', 'user', id, reason);
+    await log(actor.sub, status === 'suspended' ? 'suspend_user' : 'unsuspend_user', 'user', id, reason);
   }
 
   app.get('/reports', async (req) => {
@@ -121,7 +125,7 @@ export const adminRoutes = (ctx: Ctx) => async (app: FastifyInstance) => {
       let uid = r.target_id;
       if (r.target_type === 'work') uid = (await db.selectFrom('works').select('owner_id').where('id', '=', r.target_id).executeTakeFirstOrThrow()).owner_id;
       if (r.target_type === 'comment') uid = (await db.selectFrom('comments').select('user_id').where('id', '=', r.target_id).executeTakeFirstOrThrow()).user_id;
-      await setUserStatus(me.sub, uid, 'suspended', b.note);
+      await setUserStatus(me, uid, 'suspended', b.note);
     }
     // dismissing an auto-hidden target restores it
     if (b.status === 'dismissed' && r.target_type === 'work') {
@@ -155,15 +159,11 @@ export const adminRoutes = (ctx: Ctx) => async (app: FastifyInstance) => {
     return { ok: true };
   });
   app.post('/users/:id/suspend', async (req) => {
-    const me = mod(req);
-    const id = idParam(req.params);
-    const target = await db.selectFrom('users').select('role').where('id', '=', id).executeTakeFirst();
-    if (target && target.role !== 'user' && me.role !== 'admin') throw badRequest('forbidden', 'Only admins can suspend staff');
-    await setUserStatus(me.sub, id, 'suspended', parse(reasonBody, req.body).reason);
+    await setUserStatus(mod(req), idParam(req.params), 'suspended', parse(reasonBody, req.body).reason);
     return { ok: true };
   });
   app.post('/users/:id/unsuspend', async (req) => {
-    await setUserStatus(mod(req).sub, idParam(req.params), 'active');
+    await setUserStatus(mod(req), idParam(req.params), 'active');
     return { ok: true };
   });
   app.patch('/users/:id/role', async (req) => {

@@ -54,8 +54,20 @@ export async function buildApp(cfg: Config, opts: BuildOptions = {}): Promise<{ 
     if (!h?.startsWith('Bearer ')) return;
     try {
       const claims = await ctx.tokens.verify(h.slice(7));
-      const u = await db.selectFrom('users').select(['status', 'role', 'handle']).where('id', '=', claims.sub).executeTakeFirst();
-      if (!u || u.status !== 'active') return; // suspended/deleted users act as anonymous
+      const u = await db
+        .selectFrom('users as u')
+        .innerJoin('sessions as s', 's.user_id', 'u.id')
+        .select(['u.status', 'u.role', 'u.handle'])
+        .where('u.id', '=', claims.sub)
+        .where('s.id', '=', claims.sid)
+        .where('s.revoked_at', 'is', null)
+        .where('s.expires_at', '>', new Date())
+        .executeTakeFirst();
+      // revoked sessions and suspended/deleted users act as anonymous
+      if (!u || u.status !== 'active') {
+        (req as unknown as { authError: boolean }).authError = true;
+        return;
+      }
       req.auth = { ...claims, role: u.role, handle: u.handle };
     } catch {
       // invalid/expired token: requests that need auth will 401

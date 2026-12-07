@@ -50,24 +50,41 @@ export async function issueAccess(ctx: Ctx, sid: string, userId: string, refresh
   };
 }
 
-/** Rotates a refresh token. Reuse of an already-rotated token revokes the whole session. */
+/** Concurrent refreshes (e.g. two tabs) presenting the just-rotated token within this window are not treated as reuse. */
+const ROTATION_GRACE_MS = 30_000;
+
+/**
+ * Rotates a refresh token atomically (conditional UPDATE on the current hash).
+ * Reuse of an already-rotated token outside the grace window revokes the whole session.
+ */
 export async function rotateSession(ctx: Ctx, reply: FastifyReply, token: string) {
   const [sid, secret] = token.split('.');
   if (!sid || !secret || !/^[0-9a-f-]{36}$/.test(sid)) throw unauthorized('Invalid refresh token');
-  const s = await ctx.db.selectFrom('sessions').selectAll().where('id', '=', sid).executeTakeFirst();
-  if (!s || s.revoked_at || s.expires_at < new Date()) throw unauthorized('Session expired');
-  if (s.refresh_hash !== sha256(secret)) {
-    await ctx.db.updateTable('sessions').set({ revoked_at: new Date() }).where('id', '=', sid).execute();
-    throw unauthorized('Refresh token reuse detected; session revoked');
-  }
+  const presented = sha256(secret);
   const next = randomToken();
   const expires = new Date(Date.now() + ctx.cfg.REFRESH_TOKEN_TTL_DAYS * 86400_000);
-  await ctx.db
+  const now = new Date();
+  const rotated = await ctx.db
     .updateTable('sessions')
-    .set({ refresh_hash: sha256(next), last_used_at: new Date(), expires_at: expires })
+    .set({ refresh_hash: sha256(next), previous_hash: presented, rotated_at: now, last_used_at: now, expires_at: expires })
     .where('id', '=', sid)
-    .execute();
-  const refreshToken = `${sid}.${next}`;
-  setRefreshCookie(ctx, reply, refreshToken, expires);
-  return issueAccess(ctx, sid, s.user_id, refreshToken);
+    .where('refresh_hash', '=', presented)
+    .where('revoked_at', 'is', null)
+    .where('expires_at', '>', now)
+    .returning('user_id')
+    .executeTakeFirst();
+  if (rotated) {
+    const refreshToken = `${sid}.${next}`;
+    setRefreshCookie(ctx, reply, refreshToken, expires);
+    return issueAccess(ctx, sid, rotated.user_id, refreshToken);
+  }
+
+  const s = await ctx.db.selectFrom('sessions').selectAll().where('id', '=', sid).executeTakeFirst();
+  if (!s || s.revoked_at || s.expires_at < now) throw unauthorized('Session expired');
+  if (s.previous_hash === presented && s.rotated_at && now.getTime() - s.rotated_at.getTime() < ROTATION_GRACE_MS) {
+    // lost a race with a parallel refresh: hand out an access token, leave the cookie set by the winner
+    return issueAccess(ctx, sid, s.user_id);
+  }
+  await ctx.db.updateTable('sessions').set({ revoked_at: now }).where('id', '=', sid).execute();
+  throw unauthorized('Refresh token reuse detected; session revoked');
 }

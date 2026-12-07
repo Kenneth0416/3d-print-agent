@@ -47,7 +47,11 @@ export const meRoutes = (ctx: Ctx) => async (app: FastifyInstance) => {
     if (u.password_hash && !(await verifyPassword(u.password_hash, b.password))) throw new ApiError(401, 'invalid_credentials', 'Wrong password');
     const ex = await db.selectFrom('users').select('id').where('email', '=', b.email).where('id', '!=', me.sub).executeTakeFirst();
     if (ex) throw conflict('email_taken', 'Email already registered');
-    await db.updateTable('users').set({ email: b.email, email_verified_at: null, updated_at: new Date() }).where('id', '=', me.sub).execute();
+    await db.transaction().execute(async (trx) => {
+      await trx.updateTable('users').set({ email: b.email, email_verified_at: null, updated_at: new Date() }).where('id', '=', me.sub).execute();
+      // tokens issued for the previous address must not verify/reset the new one
+      await trx.deleteFrom('email_tokens').where('user_id', '=', me.sub).where('used_at', 'is', null).execute();
+    });
     await sendVerifyEmail(ctx, me.sub, b.email);
     return serializeMe(ctx, await load(me.sub));
   });

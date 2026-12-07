@@ -2,7 +2,7 @@ import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import type { Ctx } from '../context.js';
 import { requireUser } from '../context.js';
-import { consumeEmailToken, createEmailToken, sendVerifyEmail } from '../lib/emailTokens.js';
+import { consumeEmailToken, createEmailToken, markEmailVerified, sendVerifyEmail } from '../lib/emailTokens.js';
 import { ApiError, badRequest, conflict, unauthorized } from '../lib/errors.js';
 import { DUMMY_HASH, hashPassword, verifyPassword } from '../lib/password.js';
 import { REFRESH_COOKIE, rotateSession, startSession } from '../lib/sessions.js';
@@ -13,7 +13,6 @@ const strict = (max: number, timeWindow = '1 minute') => ({ config: { rateLimit:
 
 export const authRoutes = (ctx: Ctx) => async (app: FastifyInstance) => {
   const rl = <T extends object>(max: number) => (ctx.cfg.RATE_LIMIT ? strict(max) : ({} as T));
-  const adminEmails = new Set(ctx.cfg.ADMIN_EMAILS.split(',').map((s) => s.trim().toLowerCase()).filter(Boolean));
 
   app.post('/register', rl(10), async (req, reply) => {
     const body = parse(
@@ -34,7 +33,6 @@ export const authRoutes = (ctx: Ctx) => async (app: FastifyInstance) => {
         handle: body.handle,
         display_name: body.displayName ?? '',
         password_hash: await hashPassword(body.password),
-        role: adminEmails.has(body.email) ? 'admin' : 'user',
       })
       .returning(['id', 'email'])
       .executeTakeFirstOrThrow()
@@ -88,7 +86,7 @@ export const authRoutes = (ctx: Ctx) => async (app: FastifyInstance) => {
   app.post('/verify-email', async (req) => {
     const { token } = parse(z.object({ token: z.string().min(10) }), req.body);
     const userId = await consumeEmailToken(ctx, token, 'verify_email');
-    await ctx.db.updateTable('users').set({ email_verified_at: new Date() }).where('id', '=', userId).execute();
+    await markEmailVerified(ctx, userId);
     return { ok: true };
   });
 
@@ -119,9 +117,10 @@ export const authRoutes = (ctx: Ctx) => async (app: FastifyInstance) => {
     const userId = await consumeEmailToken(ctx, body.token, 'reset_password');
     await ctx.db
       .updateTable('users')
-      .set({ password_hash: await hashPassword(body.password), email_verified_at: new Date(), updated_at: new Date() })
+      .set({ password_hash: await hashPassword(body.password), updated_at: new Date() })
       .where('id', '=', userId)
       .execute();
+    await markEmailVerified(ctx, userId); // the reset link proved mailbox ownership
     // sign out everywhere
     await ctx.db.updateTable('sessions').set({ revoked_at: new Date() }).where('user_id', '=', userId).where('revoked_at', 'is', null).execute();
     return { ok: true };

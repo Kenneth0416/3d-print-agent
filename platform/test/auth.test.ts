@@ -49,17 +49,33 @@ describe('accounts', () => {
     expect(r1.statusCode).toBe(200);
     const next = r1.json().refreshToken;
     expect(next).not.toBe(s.refreshToken);
-    // reuse old token → session revoked
+    // a parallel refresh with the just-rotated token is tolerated (grace window), without a new cookie
+    const race = await t.app.inject({ method: 'POST', url: '/api/auth/refresh', payload: { refreshToken: s.refreshToken } });
+    expect(race.statusCode).toBe(200);
+    expect(race.json().refreshToken).toBeUndefined();
+    expect(race.cookies.find((c) => c.name === 'forma_rt')).toBeUndefined();
+    // after the grace window, reusing the old token revokes the session
+    await t.ctx.db.updateTable('sessions').set({ rotated_at: new Date(Date.now() - 60_000) }).execute();
     const reuse = await t.app.inject({ method: 'POST', url: '/api/auth/refresh', payload: { refreshToken: s.refreshToken } });
     expect(reuse.statusCode).toBe(401);
     const after = await t.app.inject({ method: 'POST', url: '/api/auth/refresh', payload: { refreshToken: next } });
     expect(after.statusCode).toBe(401);
   });
 
-  it('logout revokes the session', async () => {
+  it('concurrent refreshes with the same token both succeed', async () => {
+    const s = await register(t.app, 'tabs');
+    const rs = await Promise.all([1, 2, 3].map(() => t.app.inject({ method: 'POST', url: '/api/auth/refresh', payload: { refreshToken: s.refreshToken } })));
+    expect(rs.map((r) => r.statusCode)).toEqual([200, 200, 200]);
+    const winner = rs.find((r) => r.json().refreshToken)!.json().refreshToken;
+    expect((await t.app.inject({ method: 'POST', url: '/api/auth/refresh', payload: { refreshToken: winner } })).statusCode).toBe(200);
+  });
+
+  it('logout revokes the session and its access token', async () => {
     const s = await register(t.app, 'bye');
+    expect((await t.app.inject({ url: '/api/me', headers: s.h })).statusCode).toBe(200);
     const r = await t.app.inject({ method: 'POST', url: '/api/auth/logout', cookies: { forma_rt: s.refreshToken } });
     expect(r.statusCode).toBe(204);
+    expect((await t.app.inject({ url: '/api/me', headers: s.h })).statusCode).toBe(401);
     expect((await t.app.inject({ method: 'POST', url: '/api/auth/refresh', payload: { refreshToken: s.refreshToken } })).statusCode).toBe(401);
   });
 
@@ -97,6 +113,13 @@ describe('accounts', () => {
     expect((await t.app.inject({ method: 'POST', url: '/api/me/password', headers: a.h, payload: { currentPassword: 'correct horse battery', newPassword: 'abcdefgh1' } })).statusCode).toBe(200);
     const sessions = (await t.app.inject({ url: '/api/me/sessions', headers: a.h })).json().items;
     expect(sessions.some((s: { current: boolean }) => s.current)).toBe(true);
+    // a second device, revoked remotely, loses access immediately
+    const other = (await t.app.inject({ method: 'POST', url: '/api/auth/login', payload: { email: 'prof', password: 'abcdefgh1' } })).json();
+    const oh = { authorization: `Bearer ${other.accessToken}` };
+    const sid = JSON.parse(Buffer.from(other.accessToken.split('.')[1], 'base64url').toString()).sid;
+    expect((await t.app.inject({ method: 'DELETE', url: `/api/me/sessions/${sid}`, headers: a.h })).statusCode).toBe(204);
+    expect((await t.app.inject({ url: '/api/me', headers: oh })).statusCode).toBe(401);
+    expect((await t.app.inject({ url: '/api/me', headers: a.h })).statusCode).toBe(200);
     const pub = (await t.app.inject({ url: '/api/users/prof' })).json();
     expect(pub).toMatchObject({ handle: 'prof', displayName: '小明', stats: { publishedWorks: 0 } });
     expect(pub.email).toBeUndefined();
@@ -107,9 +130,23 @@ describe('accounts', () => {
     expect((await t.app.inject({ url: '/api/me', headers: { authorization: 'Bearer abc' } })).statusCode).toBe(401);
   });
 
-  it('ADMIN_EMAILS get admin role', async () => {
+  it('ADMIN_EMAILS get admin role only after verifying the email', async () => {
     const s = await register(t.app, 'boss', 'admin@example.com');
-    expect(s.user.role).toBe('admin');
+    expect(s.user.role).toBe('user');
+    const token = /token=([\w-]+)/.exec(t.ctx.mailer.outbox.find((m) => m.to === 'admin@example.com')!.text)![1];
+    await t.app.inject({ method: 'POST', url: '/api/auth/verify-email', payload: { token } });
+    expect((await t.app.inject({ url: '/api/me', headers: s.h })).json().role).toBe('admin');
+  });
+
+  it('changing email invalidates outstanding verify/reset tokens', async () => {
+    const s = await register(t.app, 'mover');
+    const old = /token=([\w-]+)/.exec(t.ctx.mailer.outbox.find((m) => m.to === 'mover@example.com')!.text)![1];
+    await t.app.inject({ method: 'POST', url: '/api/auth/password/forgot', payload: { email: 'mover@example.com' } });
+    const reset = /token=([\w-]+)/.exec(t.ctx.mailer.outbox.filter((m) => m.to === 'mover@example.com').at(-1)!.text)![1];
+    const r = await t.app.inject({ method: 'POST', url: '/api/me/email', headers: s.h, payload: { email: 'new-mover@example.com', password: 'correct horse battery' } });
+    expect(r.json()).toMatchObject({ email: 'new-mover@example.com', emailVerified: false });
+    expect((await t.app.inject({ method: 'POST', url: '/api/auth/verify-email', payload: { token: old } })).statusCode).toBe(400);
+    expect((await t.app.inject({ method: 'POST', url: '/api/auth/password/reset', payload: { token: reset, password: 'hijacked123' } })).statusCode).toBe(400);
   });
 
   it('deletes account with confirmation', async () => {

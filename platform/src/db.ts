@@ -29,6 +29,8 @@ export interface SessionsTable {
   id: Generated<string>;
   user_id: string;
   refresh_hash: string;
+  previous_hash: string | null;
+  rotated_at: TsNull;
   user_agent: Generated<string>;
   ip: Generated<string>;
   created_at: Ts;

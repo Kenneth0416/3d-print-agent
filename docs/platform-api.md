@@ -20,9 +20,9 @@
 | Access token | JWT **ES256**，15 分鐘，`Authorization: Bearer <token>` |
 | Claims | `sub`(userId)、`handle`、`role`(`user`/`moderator`/`admin`)、`sid`(會話 id)、`iss`=`forma-platform`、`aud`=`forma` |
 | 公鑰 | `GET /.well-known/jwks.json`（其他服務用 `jose.createRemoteJWKSet` 驗證） |
-| Refresh token | httpOnly cookie `forma_rt`（path `/api/auth`，30 天，每次刷新輪換；舊 token 被重用會吊銷整個會話）。非瀏覽器客戶端也可在 body 傳 `refreshToken`。 |
+| Refresh token | httpOnly cookie `forma_rt`（path `/api/auth`，30 天，每次刷新原子輪換；多個標籤頁同時刷新時，30 秒內用剛輪換掉的 token 仍返回 access token（不發新 cookie），超出後重用舊 token 會吊銷整個會話）。非瀏覽器客戶端也可在 body 傳 `refreshToken`。 |
 
-前端流程：登錄/註冊拿到 `accessToken` 存內存；收到 401 或快過期時 `POST /api/auth/refresh`（`credentials: 'include'`）換新；頁面刷新後先調一次 refresh 恢復登錄態。被封禁用戶的 token 立即失效（按匿名處理）。
+前端流程：登錄/註冊拿到 `accessToken` 存內存；收到 401 或快過期時 `POST /api/auth/refresh`（`credentials: 'include'`）換新；頁面刷新後先調一次 refresh 恢復登錄態。登出、遠程登出、重置密碼、封禁後，對應會話的 access token 在 platform 上立即失效（每個請求校驗會話與用戶狀態）。修改郵箱會作廢所有未使用的驗證/重置鏈接。
 
 ### 登錄響應 `LoginResponse`
 ```json
@@ -94,7 +94,7 @@ File = { id, kind, filename, contentType, size, sha256, url: '/api/files/:id', c
 | POST | `/` | `{title?, description?, tags?, license?, allowRemix?, script?, params?, spec?, message?, agentSessionId?}`（帶 `script` 時同時建 v1） | 201 `WorkDetail` |
 | GET | `/:id` | — | `WorkDetail`。**非所有者 404** —— agent 後端用它做「能否編輯」檢查 |
 | PATCH | `/:id` | `{title?, description?, tags?, license?, allowRemix?}` | `WorkDetail` |
-| DELETE | `/:id` | `?permanent=true` 永久刪除，否則移入回收站 | 204 |
+| DELETE | `/:id` | `?permanent=true` 永久刪除，否則移入回收站（布爾查詢參數只接受 `true/false/1/0`） | 204 |
 | POST | `/:id/restore` | — | `WorkDetail`（從回收站恢復） |
 | POST | `/:id/duplicate` | `{title?}` | 201 `WorkDetail`（複製當前版本與文件） |
 | GET | `/:id/versions` | — | `{items: VersionMeta[]}`（新→舊） |
@@ -150,11 +150,11 @@ GalleryItem = Work 去掉 currentVersionId/hidden/hiddenReason/deletedAt
 | POST | `/reports/:id/resolve` | `{status: 'actioned'\|'dismissed', action?: 'none'\|'hide'\|'unhide'\|'suspend_user', note?}` | 同時關閉同一目標的所有未處理舉報；駁回會恢復被自動隱藏的作品 |
 | POST | `/works/:id/hide` · `/works/:id/unhide` | `{reason?}` | 隱藏/恢復作品（作者在「我的作品」看到 `hidden` + `hiddenReason`） |
 | POST | `/comments/:id/hide` · `/comments/:id/unhide` | `{reason?}` | |
-| POST | `/users/:id/suspend` · `/users/:id/unsuspend` | `{reason?}` | 封禁會吊銷其所有會話並從畫廊隱藏其作品；封禁版主/管理員需 admin |
+| POST | `/users/:id/suspend` · `/users/:id/unsuspend` | `{reason?}` | 封禁會吊銷其所有會話並從畫廊隱藏其作品；封禁/解封版主或管理員需 admin（通過舉報處理時同樣檢查） |
 | PATCH | `/users/:id/role` | `{role}` | 僅 admin |
 | GET | `/log` | `?limit=` | 審核日誌 |
 
-`ADMIN_EMAILS` 環境變量中的郵箱註冊時自動成為 admin。
+`ADMIN_EMAILS` 環境變量中的郵箱在**驗證郵箱後**自動成為 admin（未驗證不提權）。
 
 ## 其他
 - `GET /healthz` → `{ok: true}`
