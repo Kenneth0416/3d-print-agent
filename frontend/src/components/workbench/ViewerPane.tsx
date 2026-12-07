@@ -16,6 +16,7 @@ export function ViewerPane({ compact }: { compact?: boolean }) {
   const showIssues = useWorkbench((s) => s.showIssues);
   const focusIssue = useWorkbench((s) => s.focusIssue);
   const view = useWorkbench((s) => s.view);
+  const viewSeq = useWorkbench((s) => s.viewSeq);
   const selection = useWorkbench((s) => s.selection);
   const running = useWorkbench((s) => s.running);
   const printers = useWorkbench((s) => s.printers);
@@ -43,6 +44,7 @@ export function ViewerPane({ compact }: { compact?: boolean }) {
         showIssues={showIssues}
         focusIssue={focus}
         view={view}
+        viewSeq={viewSeq}
         selection={selection}
         onSelect={setSelection}
         buildVolume={buildVolume}

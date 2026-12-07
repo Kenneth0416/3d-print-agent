@@ -165,3 +165,101 @@
 }
 @keyframes vw-shimmer { from { background-position: 150% 0; } to { background-position: -50% 0; } }
 @media (prefers-reduced-motion: reduce) { .vw-thumb-loading { animation: none; } }
+
+/* ViewCube (top-right): a CSS 3D cube driven by the camera, plus home / extents / projection buttons. */
+.vw-cube-wrap {
+  --vc: 64px;
+  --vc-half: calc(var(--vc) / 2);
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  pointer-events: none;
+}
+.vw-cube-stage {
+  width: calc(var(--vc) * 1.8);
+  height: calc(var(--vc) * 1.8);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: auto;
+  touch-action: none;
+  cursor: grab;
+}
+.vw-cube-stage:active { cursor: grabbing; }
+.vw-cube {
+  position: relative;
+  width: 0;
+  height: 0;
+  transform-style: preserve-3d;
+}
+.vw-cube-face {
+  position: absolute;
+  left: calc(var(--vc) / -2);
+  top: calc(var(--vc) / -2);
+  width: var(--vc);
+  height: var(--vc);
+  display: grid;
+  grid-template-columns: 1fr 2.4fr 1fr;
+  grid-template-rows: 1fr 2.4fr 1fr;
+  background: #f7f8fa;
+  border: 1px solid #aeb7c3;
+  box-sizing: border-box;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+}
+.vw-cube-cell {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: #4b5563;
+  font: 600 13px/1 var(--font);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+  min-height: 0;
+}
+.vw-cube-cell:hover,
+.vw-cube-cell:focus-visible { background: rgba(10, 109, 217, 0.22); color: var(--accent-text, #0a6dd9); outline: none; }
+.vw-cube-cell.is-face:hover { background: rgba(10, 109, 217, 0.16); }
+.vw-cube-tools {
+  display: flex;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 8px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow);
+  pointer-events: auto;
+}
+.vw-cube-tool {
+  min-width: 28px;
+  height: 26px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-2);
+  font-size: 11px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.vw-cube-tool:hover { background: var(--hover); }
+.vw-cube-tool.is-on { background: var(--accent-soft); color: var(--accent-text); }
+@media (pointer: coarse) {
+  .vw-cube-wrap { --vc: 56px; }
+  .vw-cube-tool { min-width: 40px; height: 40px; font-size: 12px; }
+  .vw-cube-cell { font-size: 12px; }
+}
+@media (max-width: 767px) {
+  .vw-cube-wrap { --vc: 48px; top: 6px; right: 6px; gap: 2px; }
+}

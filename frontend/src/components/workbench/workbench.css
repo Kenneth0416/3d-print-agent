@@ -143,7 +143,8 @@
 .wb-ov-preview { position: absolute; left: 50%; bottom: 64px; transform: translateX(-50%); display: flex; align-items: center; flex-wrap: wrap; justify-content: center; gap: 8px; padding: 6px 6px 6px 12px; border-radius: 10px; background: var(--dark); color: #fff; box-shadow: var(--shadow-lg); max-width: calc(100% - 24px); z-index: 3; }
 .wb-ov-preview .btn:not(.btn-primary) { background: transparent; color: #fff; border-color: rgba(255, 255, 255, 0.3); }
 .wb-ov-preview .btn:not(.btn-primary):hover { background: rgba(255, 255, 255, 0.12); }
-.wb-ov-focus { position: absolute; right: 12px; top: 12px; max-width: min(280px, 50%); padding: 8px 10px; border-radius: var(--r-md); background: var(--surface); border: 1px solid var(--err-border); color: var(--err); line-height: 1.5; display: flex; flex-direction: column; gap: 2px; box-shadow: var(--shadow); z-index: 2; }
+.wb-ov-focus { position: absolute; right: 12px; top: 164px; /* below the ViewCube */ max-width: min(280px, 50%); padding: 8px 10px; border-radius: var(--r-md); background: var(--surface); border: 1px solid var(--err-border); color: var(--err); line-height: 1.5; display: flex; flex-direction: column; gap: 2px; box-shadow: var(--shadow); z-index: 2; }
+@media (pointer: coarse) { .wb-ov-focus { top: 168px; } }
 .wb-ov-focus.wb-sev-warning { border-color: #f5c98b; color: var(--warn); }
 .wb-ov-focus.wb-sev-info { border-color: var(--border-strong); color: var(--text-2); }
 .wb-ov-focus-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 6px; }
@@ -253,7 +254,7 @@
 .wb-phone-viewer { flex: none; height: 42dvh; min-height: 240px; display: flex; }
 .wb-phone-viewer .wb-viewer { min-height: 0; }
 .wb-phone .wb-ov-tl { left: 8px; top: 8px; }
-.wb-phone .wb-ov-focus { right: 8px; top: 8px; }
+.wb-phone .wb-ov-focus { right: 8px; top: 140px; }
 .wb-phone .wb-viewbar { bottom: 8px; }
 .wb-phone .wb-ov-preview { bottom: calc(var(--tap) + 20px); }
 .wb-seg { flex: none; display: flex; gap: 2px; padding: 4px 6px; background: var(--surface); border-top: 1px solid var(--border); border-bottom: 1px solid var(--border); overflow-x: auto; scrollbar-width: none; }
