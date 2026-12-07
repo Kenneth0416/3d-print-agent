@@ -259,6 +259,13 @@ class MockWorkbench implements WorkbenchApi {
       branches: [{ id: 'main', label: '主线', head_rev: 0, active: true }], messages: { main: [] }, running: false, holeComp: 0, lockedParams: [],
     };
     p.revisions.push(this.makeRevision(p, null, { parent: null, branch: 'main', source: 'agent', note: '空白' }));
+    // Seeded from a saved platform version: rebuild the model from the script's parameter lines.
+    const dims = input.script ? dimsFromScript(input.script) : null;
+    if (dims) {
+      const r = this.makeRevision(p, dims, { parent: 0, branch: 'main', source: 'user', note: '从保存的版本载入' });
+      p.revisions.push(r);
+      p.branches[0].head_rev = r.rev;
+    }
     this.projects.set(p.id, p);
     this.persist();
     return this.snapshot(p);
@@ -632,6 +639,16 @@ class MockWorkbench implements WorkbenchApi {
     out += r.check.issues.length ? `有 ${r.check.issues.length} 项检查需要处理，已在模型上标出。` : '检查全部通过。';
     return out;
   }
+}
+
+/** Reads `L = 80  # …` parameter lines written by script(); null if it isn't a bracket script. */
+export function dimsFromScript(src: string): BracketDims | null {
+  const out: Partial<BracketDims> = {};
+  for (const m of src.matchAll(/^\s*([A-Z])\s*=\s*(-?\d+(?:\.\d+)?)/gm)) {
+    const k = m[1] as keyof BracketDims;
+    if (k in DEFAULT_DIMS) out[k] = +m[2];
+  }
+  return Object.keys(out).length ? clampDims({ ...DEFAULT_DIMS, ...out }) : null;
 }
 
 const CN_NUM: Record<string, number> = { 一: 1, 二: 2, 两: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8 };

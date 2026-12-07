@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { platform } from '../api';
+import type { Spec } from '../api/types';
 import { useDevice } from '../hooks/useMedia';
 import { useWorkbench } from '../store/workbench';
 import { Chat } from '../components/workbench/Chat';
@@ -46,10 +47,15 @@ export default function Workbench() {
     if (first.prompt || first.printer || first.material) setSearch({}, { replace: true });
     platform
       .getWork(workId)
-      .then((w) => w.title)
-      .catch(() => undefined)
-      .then((t) => {
-        if (alive) void open(workId, { title: t, ...first });
+      .then((w) => {
+        // Seed a new agent project from the work's saved version (import, duplicate, remix).
+        const v = w.currentVersion;
+        const spec = v && Array.isArray((v.spec as { dimensions?: unknown }).dimensions) ? (v.spec as unknown as Spec) : undefined;
+        return { title: w.title, script: v?.script || undefined, spec };
+      })
+      .catch(() => ({ title: undefined }))
+      .then((seed) => {
+        if (alive) void open(workId, { ...seed, ...first });
       });
     return () => {
       alive = false;

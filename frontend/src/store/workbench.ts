@@ -66,7 +66,7 @@ interface State {
   /** Comparison view: candidate group or arbitrary versions (UI). */
   comparing: { revs: number[]; group?: string } | null;
 
-  open(id: string, opts?: { title?: string; printer?: string; material?: string; prompt?: string }): Promise<void>;
+  open(id: string, opts?: { title?: string; printer?: string; material?: string; prompt?: string; script?: string; spec?: Spec }): Promise<void>;
   close(): void;
   send(text: string): Promise<void>;
   abort(): Promise<void>;
@@ -94,6 +94,8 @@ interface State {
 }
 
 let unsubscribe: (() => void) | null = null;
+/** Bumped by every open/close so a slow open() for a previous project can't overwrite the current one. */
+let openGen = 0;
 let committing = false;
 
 const errMsg = (e: unknown) => (e instanceof ApiError || e instanceof Error ? e.message : String(e));
@@ -199,27 +201,32 @@ export const useWorkbench = create<State>((set, get) => {
 
     async open(id, opts) {
       get().close();
+      const gen = ++openGen;
+      const stale = () => gen !== openGen;
       set({ projectId: id, loading: true, error: null, project: null, messages: [], revisions: [], live: null, viewRev: null, compare: [], selection: null, focusIssue: null, draftParams: {}, feedbackOpen: false, comparing: null });
       try {
         const [pr, project] = await Promise.all([
           workbench.printers(),
           workbench.getProject(id).catch(async (e) => {
-            if (e instanceof ApiError && e.status === 404) return workbench.createProject({ work_id: id, title: opts?.title, printer: opts?.printer, material: opts?.material });
+            if (e instanceof ApiError && e.status === 404) return workbench.createProject({ work_id: id, title: opts?.title, printer: opts?.printer, material: opts?.material, script: opts?.script, spec: opts?.spec });
             throw e;
           }),
         ]);
         const messages = await workbench.messages(id);
+        if (stale()) return;
         set({ printers: pr.printers, materials: pr.materials, project, viewRev: project.head, running: project.running, messages, loading: false });
         await refreshRevisions();
+        if (stale()) return;
         unsubscribe = workbench.subscribe(id, onEvent, (c) => set({ connection: c }));
         // First prompt typed on /new: send it once the empty project is open.
         if (opts?.prompt && project.head.rev === 0 && !messages.length && !project.running) await get().send(opts.prompt);
       } catch (e) {
-        set({ loading: false, error: errMsg(e) });
+        if (!stale()) set({ loading: false, error: errMsg(e) });
       }
     },
 
     close() {
+      openGen++;
       unsubscribe?.();
       unsubscribe = null;
       set({ projectId: null });
@@ -330,6 +337,10 @@ export const useWorkbench = create<State>((set, get) => {
       try {
         const r = await workbench.putSpec(id, spec);
         set((s) => ({ project: s.project ? { ...s.project, spec: r.spec } : s.project }));
+        // Locks change which params are editable: re-read the head so its `locked` flags follow.
+        const fresh = await workbench.getProject(id);
+        if (get().projectId !== id) return;
+        set((s) => ({ project: fresh, viewRev: !s.viewRev || s.viewRev.rev === fresh.head.rev ? fresh.head : s.viewRev }));
       } catch (e) {
         toast(errMsg(e), 'error');
         if (id) set({ project: await workbench.getProject(id) });

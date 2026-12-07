@@ -133,3 +133,20 @@ describe('mock workbench (docs/api.md semantics)', () => {
     expect(after.head.rev).toBe(p.head.rev + 1);
   });
 });
+
+describe('review fixes', () => {
+  it('seeds a new project from a saved script', async () => {
+    const src = (await mockWorkbench.getProject('demo-seed')).head.script.replace('T = 5', 'T = 7');
+    const p = await mockWorkbench.createProject({ work_id: 'w_seed', script: src });
+    expect(p.head.rev).toBeGreaterThan(0);
+    expect(p.head.params.find((x) => x.name === 'T')?.value).toBe(7);
+  });
+
+  it('unlocking a spec dimension unlocks its parameter on the head', async () => {
+    const p = await mockWorkbench.getProject('demo-lock');
+    expect(p.head.params.find((x) => x.name === 'L')?.locked).toBe(true);
+    const spec = { ...p.spec, dimensions: p.spec.dimensions.map((d) => (d.id === 'len' ? { ...d, locked: false } : d)) };
+    await mockWorkbench.putSpec(p.id, spec);
+    expect((await mockWorkbench.getProject(p.id)).head.params.find((x) => x.name === 'L')?.locked).toBe(false);
+  });
+});
