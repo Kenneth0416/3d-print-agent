@@ -1,4 +1,4 @@
-import { ApiError, type ApiErrorBody, type AuthResult } from './platformTypes';
+import { ApiError, ERROR_MESSAGES, type ApiErrorBody, type AuthResult } from './platformTypes';
 
 /** Access token lives in memory only; the refresh token is an httpOnly cookie set by platform. */
 let accessToken: string | null = null;
@@ -71,13 +71,15 @@ export async function request<T>(path: string, opts: RequestOpts = {}, retried =
   if (!res.ok) {
     let code = 'http_' + res.status;
     let message = res.statusText || '请求失败';
+    let details: unknown;
     try {
       const b = (await res.json()) as ApiErrorBody;
-      if (b?.error) ({ code, message } = b.error);
+      if (b?.error) ({ code, message, details } = b.error);
     } catch {
       /* not json */
     }
-    throw new ApiError(res.status, code, message);
+    // Contract codes get Chinese text; anything else keeps the server's message.
+    throw new ApiError(res.status, code, ERROR_MESSAGES[code] ?? message, details);
   }
   if (opts.raw) return res as unknown as T;
   if (res.status === 204) return undefined as T;

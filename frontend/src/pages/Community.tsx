@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { platform, type CommunityWork } from '../api';
+import { platform, type GalleryItem } from '../api';
+import type { CommunitySort } from '../api/client';
 import { AppShell, Icon } from '../components/AppShell';
 import { WorkCard } from '../components/WorkCard';
 import { useAuth } from '../store/auth';
@@ -9,18 +10,27 @@ import { errMsg } from './auth/Login';
 import { useDebounced } from './MyWorks';
 import './pages.css';
 
-export const COMMUNITY_TAGS = ['支架', '收纳盒', '夹具', '线缆整理', '替换零件', '外壳', '桌搭', '家居', '工作室', '电子', '厨房'];
+const SORTS: Array<[CommunitySort, string]> = [['popular', '热门'], ['new', '最新'], ['top', '最多赞']];
 
-type Sort = 'new' | 'popular';
+/** Popular tags from GET /api/community/tags, loaded once per page view. */
+function useTags() {
+  const [tags, setTags] = useState<Array<{ tag: string; count: number }> | null>(null);
+  useEffect(() => {
+    platform.communityTags().then(setTags).catch(() => setTags([]));
+  }, []);
+  return tags;
+}
 
 export default function Community() {
   const status = useAuth((s) => s.status);
   const [sp, setSp] = useSearchParams();
-  const sort: Sort = sp.get('sort') === 'popular' ? 'popular' : 'new';
+  const sortParam = sp.get('sort');
+  const sort: CommunitySort = sortParam === 'new' || sortParam === 'top' ? sortParam : 'popular';
   const tag = sp.get('tag') ?? '';
+  const tags = useTags();
   const [q, setQ] = useState(sp.get('q') ?? '');
   const dq = useDebounced(q.trim());
-  const [items, setItems] = useState<CommunityWork[] | null>(null);
+  const [items, setItems] = useState<GalleryItem[] | null>(null);
   const [cursor, setCursor] = useState<string | null>(null);
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState('');
@@ -92,15 +102,21 @@ export default function Community() {
           <input id="cm-q" className="input" type="search" placeholder="搜索零件、标签、作者…" value={q} onChange={(e) => setQ(e.target.value)} />
         </div>
         <div className="pg-seg" role="group" aria-label="排序">
-          <button type="button" aria-pressed={sort === 'new'} onClick={() => update('sort', '')}>最新</button>
-          <button type="button" aria-pressed={sort === 'popular'} onClick={() => update('sort', 'popular')}>最热</button>
+          {SORTS.map(([s, label]) => (
+            <button key={s} type="button" aria-pressed={sort === s} onClick={() => update('sort', s === 'popular' ? '' : s)}>
+              {label}
+            </button>
+          ))}
         </div>
       </div>
       <div className="pg-chips" role="group" aria-label="按标签筛选">
         <button type="button" className="pg-chipbtn" aria-pressed={!tag} onClick={() => update('tag', '')}>全部</button>
-        {COMMUNITY_TAGS.map((t) => (
+        {tag && !tags?.some((t) => t.tag === tag) && (
+          <button type="button" className="pg-chipbtn" aria-pressed onClick={() => update('tag', '')}>#{tag}</button>
+        )}
+        {tags?.map(({ tag: t, count }) => (
           <button key={t} type="button" className="pg-chipbtn" aria-pressed={tag === t} onClick={() => update('tag', tag === t ? '' : t)}>
-            {t}
+            {t} <span className="pg-chipcount">{count}</span>
           </button>
         ))}
       </div>

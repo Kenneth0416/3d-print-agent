@@ -2,6 +2,7 @@
 import { useCallback, useState } from 'react';
 import { platform, workbench } from '../../api';
 import type { ExportFormat } from '../../api/types';
+import type { FileKind, Version } from '../../api/platformTypes';
 import { toast } from '../../store/toast';
 import { useWorkbench } from '../../store/workbench';
 import { downloadUrl } from './util';
@@ -40,22 +41,47 @@ export function useWorkbenchActions(workId: string) {
     }
   }, []);
 
-  const save = useCallback(async () => {
-    const { project, viewRev } = useWorkbench.getState();
-    if (!project) return;
+  /**
+   * 保存版本: stores the revision on screen as an immutable platform Version
+   * (POST /api/works/:id/versions), then uploads the backend's thumb.png / model.glb to it.
+   */
+  const save = useCallback(async (): Promise<Version | null> => {
+    const { project, viewRev, projectId } = useWorkbench.getState();
+    if (!project) return null;
     const r = viewRev ?? project.head;
     setBusy('save');
     try {
-      await platform.saveVersion(workId, {
+      const v = await platform.createVersion(workId, {
         script: r.script,
-        params: Object.fromEntries(r.params.map((p) => [p.name, p.value])),
-        spec: project.spec,
-        message: `v${r.rev} · ${r.note || '保存'}`,
-        agentSessionId: r.rev,
+        // The contract stores parameter overrides; fall back to every value if the revision has none.
+        params: Object.keys(r.overrides ?? {}).length ? { ...r.overrides } : Object.fromEntries(r.params.map((p) => [p.name, p.value])),
+        spec: { ...project.spec, printer: project.printer, material: project.material },
+        message: `工作台 v${r.rev} · ${r.note || '保存'}`,
+        agentSessionId: projectId ?? workId,
       });
-      toast(`已保存版本 v${r.rev}`);
+      let failed = 0;
+      // The mock workbench has no real PNG/GLB files, so uploads only happen against the backend.
+      if (platform.mode === 'http') {
+        const uploads: Array<[FileKind, string | undefined, string]> = [
+          ['thumbnail', r.thumb_url, 'thumb.png'],
+          ['glb', r.glb_url, 'model.glb'],
+        ];
+        for (const [kind, url, filename] of uploads) {
+          if (!url) continue;
+          try {
+            const objectUrl = await workbench.authedBlobUrl(url);
+            const blob = await (await fetch(objectUrl)).blob();
+            await platform.uploadVersionFile(workId, v.id, kind, blob, filename);
+          } catch {
+            failed += 1;
+          }
+        }
+      }
+      toast(failed ? `已保存为版本 v${v.number}，但有 ${failed} 个文件上传失败` : `已保存为版本 v${v.number}`, failed ? 'error' : undefined);
+      return v;
     } catch (e) {
       toast(errText(e), 'error');
+      return null;
     } finally {
       setBusy(null);
     }

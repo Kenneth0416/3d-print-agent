@@ -36,11 +36,11 @@ export default function ForgotPassword() {
       {sent ? (
         <div className="pg-form">
           <p className="pg-ok" role="status" style={{ margin: 0 }}>
-            如果 {email.trim()} 已注册，重置邮件马上就到。请在 30 分钟内点击邮件中的链接。
+            如果 {email.trim()} 已注册，重置邮件马上就到。请在 1 小时内点击邮件中的链接。
           </p>
           {mockToken && (
             <p className="pg-note" style={{ margin: 0 }}>
-              演示模式不会真的发邮件：<Link to={`/reset?token=${encodeURIComponent(mockToken)}`}>打开重置链接</Link>
+              演示模式不会真的发邮件：<Link to={`/reset-password?token=${encodeURIComponent(mockToken)}`}>打开重置链接</Link>
             </p>
           )}
           <button type="button" className="btn" onClick={() => setSent(false)}>换个邮箱</button>

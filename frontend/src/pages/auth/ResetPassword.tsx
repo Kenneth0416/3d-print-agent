@@ -2,6 +2,7 @@ import { useState, type FormEvent } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { platform } from '../../api';
 import { AuthFrame } from '../../components/AppShell';
+import { useAuth } from '../../store/auth';
 import { toast } from '../../store/toast';
 import { errMsg } from './Login';
 import '../pages.css';
@@ -25,7 +26,9 @@ export default function ResetPassword() {
     setBusy(true);
     try {
       await platform.resetPassword(token, pw);
-      toast('密码已重置，请用新密码登录');
+      // A reset signs out every device, this one included.
+      useAuth.getState().clear();
+      toast('密码已重置，所有设备都已退出，请用新密码登录');
       nav('/login', { replace: true });
     } catch (err) {
       setErrors({ form: errMsg(err, '重置失败') });

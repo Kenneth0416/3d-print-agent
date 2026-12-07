@@ -1,6 +1,8 @@
 import { useEffect, useId, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
-import { useAuth } from '../store/auth';
+import { platform } from '../api';
+import { canModerate, useAuth } from '../store/auth';
+import { toast } from '../store/toast';
 import { useDevice } from '../hooks/useMedia';
 import './shell.css';
 
@@ -23,7 +25,7 @@ export function Logo({ to = '/' }: { to?: string }) {
   );
 }
 
-export function Avatar({ name, url, size = 28 }: { name: string; url?: string; size?: number }) {
+export function Avatar({ name, url, size = 28 }: { name: string; url?: string | null; size?: number }) {
   const ch = (name.trim()[0] ?? '?').toUpperCase();
   let h = 0;
   for (const c of name) h = (h * 31 + c.charCodeAt(0)) % 360;
@@ -37,7 +39,7 @@ export function Avatar({ name, url, size = 28 }: { name: string; url?: string; s
 }
 
 /** Accessible modal: Esc / backdrop closes, focus moves in and is restored on close. */
-export function Modal({ title, onClose, children, footer, busy }: { title: string; onClose: () => void; children: ReactNode; footer?: ReactNode; busy?: boolean }) {
+export function Modal({ title, onClose, children, footer, busy, wide }: { title: string; onClose: () => void; children: ReactNode; footer?: ReactNode; busy?: boolean; wide?: boolean }) {
   const id = useId();
   const ref = useRef<HTMLDivElement>(null);
   const closeRef = useRef(onClose);
@@ -61,7 +63,7 @@ export function Modal({ title, onClose, children, footer, busy }: { title: strin
   }, []);
   return (
     <div className="overlay" onMouseDown={(e) => e.target === e.currentTarget && !busy && onClose()}>
-      <div className="modal" role="dialog" aria-modal="true" aria-labelledby={id} ref={ref} tabIndex={-1}>
+      <div className={`modal sh-modal ${wide ? 'sh-modal-wide' : ''}`} role="dialog" aria-modal="true" aria-labelledby={id} ref={ref} tabIndex={-1}>
         <div className="modal-head">
           <h2 id={id} className="sh-modal-title">{title}</h2>
           <button type="button" className="btn btn-ghost icon-btn sh-modal-x" onClick={onClose} aria-label="关闭">
@@ -92,6 +94,14 @@ const ICONS: Record<string, string> = {
   weight: 'M6 8h12l2 12H4zM9 8a3 3 0 0 1 6 0',
   lock: 'M6 11h12v9H6zM8 11V8a4 4 0 0 1 8 0v3',
   link: 'M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7L12 6.3M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1',
+  trash: 'M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3',
+  history: 'M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5M12 7v5l3 2',
+  download: 'M12 4v11M7 10l5 5 5-5M5 20h14',
+  upload: 'M12 20V9M7 14l5-5 5 5M5 4h14',
+  shield: 'M12 3l8 3v6c0 4.5-3.4 8.2-8 9-4.6-.8-8-4.5-8-9V6z',
+  reply: 'M10 8 5 12l5 4M5 12h9a5 5 0 0 1 5 5v1',
+  eye: 'M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12zM12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z',
+  mail: 'M3 5h18v14H3zM3 6l9 7 9-7',
 };
 export function Icon({ name, size = 16, fill }: { name: keyof typeof ICONS | string; size?: number; fill?: boolean }) {
   return (
@@ -141,7 +151,11 @@ function UserMenu() {
           </div>
           <Link role="menuitem" to={`/u/${user.handle}`} onClick={close}>个人主页</Link>
           <Link role="menuitem" to="/works" onClick={close}>我的作品</Link>
+          <Link role="menuitem" to="/favorites" onClick={close}>收藏与点赞</Link>
           <Link role="menuitem" to="/settings" onClick={close}>设置</Link>
+          {canModerate(user.role) && (
+            <Link role="menuitem" to="/admin/reports" onClick={close}>举报处理</Link>
+          )}
           <button
             type="button"
             role="menuitem"
@@ -183,6 +197,51 @@ function TabBar() {
   );
 }
 
+/** “请验证邮箱” strip for signed-in users whose email isn't verified yet. Dismissal lasts for the tab. */
+function VerifyBanner() {
+  const user = useAuth((s) => s.user);
+  const [hidden, setHidden] = useState(() => sessionStorage.getItem('forma.verifyBanner') === 'off');
+  const [busy, setBusy] = useState(false);
+  if (!user || user.emailVerified || hidden) return null;
+  return (
+    <div className="sh-banner" role="status">
+      <Icon name="mail" />
+      <span className="sh-banner-text">
+        请查收 <strong>{user.email}</strong> 的验证邮件，验证后才能找回密码。
+      </span>
+      <button
+        type="button"
+        className="btn btn-sm"
+        disabled={busy}
+        onClick={async () => {
+          setBusy(true);
+          try {
+            await platform.resendVerification();
+            toast('验证邮件已重新发送');
+          } catch (e) {
+            toast(e instanceof Error ? e.message : '发送失败', 'error');
+          } finally {
+            setBusy(false);
+          }
+        }}
+      >
+        重新发送
+      </button>
+      <button
+        type="button"
+        className="btn btn-ghost icon-btn"
+        aria-label="暂时隐藏"
+        onClick={() => {
+          sessionStorage.setItem('forma.verifyBanner', 'off');
+          setHidden(true);
+        }}
+      >
+        <Icon name="x" />
+      </button>
+    </div>
+  );
+}
+
 export function AppShell({ children, title, narrow }: { children: ReactNode; title?: string; narrow?: boolean }) {
   useTitle(title);
   const device = useDevice();
@@ -219,6 +278,7 @@ export function AppShell({ children, title, narrow }: { children: ReactNode; tit
           ) : null}
         </div>
       </header>
+      <VerifyBanner />
       <main id="sh-main" className={`sh-main ${narrow ? 'sh-narrow' : ''}`}>{children}</main>
       {phone && <TabBar />}
     </div>

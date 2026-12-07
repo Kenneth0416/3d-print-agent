@@ -1,3 +1,4 @@
+import { AuthedImg } from '../AuthedImg';
 import { useState } from 'react';
 import { workbench } from '../../api';
 import type { Issue } from '../../api/types';
@@ -93,6 +94,12 @@ export function CheckPanel({ onLocate }: { onLocate?(): void }) {
             </li>
           ))}
         </ul>
+      )}
+      {c.heatmap_url && c.status !== 'pending' && (
+        <figure className="wb-heatmap">
+          <AuthedImg src={c.heatmap_url} alt="可打印性热力图" />
+          <figcaption className="muted wb-small">热力图：颜色越红问题越集中（部分问题无法精确定位时请参考此图）</figcaption>
+        </figure>
       )}
     </div>
   );

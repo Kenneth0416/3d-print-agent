@@ -1,3 +1,4 @@
+import { AuthedImg } from '../AuthedImg';
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
 import type { ChatMessage, ToolCall } from '../../api/types';
 import { useWorkbench, type LiveStep } from '../../store/workbench';
@@ -96,6 +97,7 @@ function StepLog({ steps }: { steps: Array<ToolCall | LiveStep> }) {
                   v{s.rev}
                 </button>
               )}
+              {s.image_url && <AuthedImg src={s.image_url} alt={`${s.label} 渲染图`} className="wb-step-img" />}
             </span>
           </li>
         );

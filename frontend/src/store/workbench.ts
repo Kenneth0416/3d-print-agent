@@ -66,7 +66,7 @@ interface State {
   /** Comparison view: candidate group or arbitrary versions (UI). */
   comparing: { revs: number[]; group?: string } | null;
 
-  open(id: string, opts?: { title?: string }): Promise<void>;
+  open(id: string, opts?: { title?: string; printer?: string; material?: string; prompt?: string }): Promise<void>;
   close(): void;
   send(text: string): Promise<void>;
   abort(): Promise<void>;
@@ -128,7 +128,7 @@ export const useWorkbench = create<State>((set, get) => {
       case 'tool_end':
         if (s.live) {
           const exists = s.live.steps.some((x) => x.call_id === e.call_id);
-          const step: LiveStep = { call_id: e.call_id, tool: e.tool, label: e.label, ok: e.ok, summary: e.summary, rev: e.rev, running: false };
+          const step: LiveStep = { call_id: e.call_id, tool: e.tool, label: e.label, ok: e.ok, summary: e.summary, rev: e.rev, image_url: e.image_url, running: false };
           set({ live: { ...s.live, steps: exists ? s.live.steps.map((x) => (x.call_id === e.call_id ? step : x)) : [...s.live.steps, step] } });
         }
         break;
@@ -204,7 +204,7 @@ export const useWorkbench = create<State>((set, get) => {
         const [pr, project] = await Promise.all([
           workbench.printers(),
           workbench.getProject(id).catch(async (e) => {
-            if (e instanceof ApiError && e.status === 404) return workbench.createProject({ work_id: id, title: opts?.title });
+            if (e instanceof ApiError && e.status === 404) return workbench.createProject({ work_id: id, title: opts?.title, printer: opts?.printer, material: opts?.material });
             throw e;
           }),
         ]);
@@ -212,6 +212,8 @@ export const useWorkbench = create<State>((set, get) => {
         set({ printers: pr.printers, materials: pr.materials, project, viewRev: project.head, running: project.running, messages, loading: false });
         await refreshRevisions();
         unsubscribe = workbench.subscribe(id, onEvent, (c) => set({ connection: c }));
+        // First prompt typed on /new: send it once the empty project is open.
+        if (opts?.prompt && project.head.rev === 0 && !messages.length && !project.running) await get().send(opts.prompt);
       } catch (e) {
         set({ loading: false, error: errMsg(e) });
       }

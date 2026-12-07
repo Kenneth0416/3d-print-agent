@@ -154,9 +154,11 @@ async function fetchGlb(url: string): Promise<Model> {
   const objectUrl = needsAuth(url) ? await workbench.authedBlobUrl(url) : url;
   try {
     const gltf = await new GLTFLoader().loadAsync(objectUrl);
-    // glTF is Y-up; rotate +90° about X so it becomes Z-up. Units are assumed to be mm.
+    // Backend GLBs are standard glTF (metres, Y-up, docs/api.md): rotate +90° about X to make
+    // them Z-up and scale metres → millimetres, the viewer's world unit.
     const wrap = new THREE.Group();
     wrap.rotation.x = Math.PI / 2;
+    wrap.scale.setScalar(1000);
     wrap.add(gltf.scene);
     const model = finalise(wrap, [], true);
     // Free the loader's originals (baked copies were made when a transform was applied).

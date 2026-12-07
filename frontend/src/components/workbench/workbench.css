@@ -298,3 +298,7 @@
 .wb-best { color: var(--ok); font-weight: 600; }
 .wb-compare-actions { display: flex; gap: 6px; margin-top: auto; padding-top: 4px; }
 .wb-compare-actions .btn-primary { flex: 1; }
+
+.wb-step-img { display: block; margin-top: 6px; max-width: min(260px, 100%); border-radius: var(--r); border: 1px solid var(--border); background: var(--surface); }
+.wb-heatmap { margin: 12px 0 0; display: flex; flex-direction: column; gap: 6px; }
+.wb-heatmap img { border-radius: var(--r-md); border: 1px solid var(--border); background: var(--surface); }

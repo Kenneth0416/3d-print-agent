@@ -15,7 +15,28 @@ import type {
   Spec,
   SpecProposal,
 } from './types';
-import type { AuthResult, Comment, CommunityWork, Page, User, Visibility, Work, WorkVersion } from './platformTypes';
+import type {
+  AdminReport,
+  Comment,
+  CommunityWorkDetail,
+  FileKind,
+  GalleryItem,
+  LoginResponse,
+  Me,
+  ModerationAction,
+  Page,
+  PlatformFile,
+  ReportReason,
+  ReportStatus,
+  ReportTargetType,
+  Session,
+  UserProfile,
+  Version,
+  VersionMeta,
+  Visibility,
+  Work,
+  WorkDetail,
+} from './platformTypes';
 
 /** Workbench API — docs/api.md, served by backend/ under /api/agent. */
 export interface WorkbenchApi {
@@ -48,36 +69,91 @@ export interface WorkbenchApi {
   authedBlobUrl(url: string): Promise<string>;
 }
 
-/** Platform API — docs/platform-api.md, served by platform/. */
+/** Platform API — docs/platform-api.md, served by platform/. Paths live in httpPlatform's PLATFORM_PATHS. */
 export interface PlatformApi {
   readonly mode: 'mock' | 'http';
-  register(input: { email: string; password: string; handle: string }): Promise<AuthResult>;
-  login(input: { email: string; password: string }): Promise<AuthResult>;
-  refresh(): Promise<AuthResult | null>;
+
+  // /api/auth
+  register(input: { email: string; password: string; handle: string; displayName?: string }): Promise<LoginResponse>;
+  /** `email` may also be a handle. */
+  login(input: { email: string; password: string }): Promise<LoginResponse>;
+  /** Exchanges the `forma_rt` cookie for an access token; null when there is no session. */
+  refresh(): Promise<LoginResponse | null>;
   logout(): Promise<void>;
+  verifyEmail(token: string): Promise<void>;
+  resendVerification(): Promise<void>;
   forgotPassword(email: string): Promise<void>;
   resetPassword(token: string, password: string): Promise<void>;
-  me(): Promise<User>;
-  updateMe(patch: Partial<Pick<User, 'displayName' | 'bio' | 'avatarUrl' | 'handle'>>): Promise<User>;
+  oauthProviders(): Promise<string[]>;
+  /** Full-page URL that starts the OAuth flow and comes back to `redirect` (a same-site path). */
+  oauthStartUrl(provider: string, redirect: string): string;
 
-  listWorks(input?: { q?: string; cursor?: string }): Promise<Page<Work>>;
-  getWork(id: string): Promise<Work>;
-  createWork(input: { title: string; description?: string; tags?: string[] }): Promise<Work>;
-  updateWork(id: string, patch: Partial<Pick<Work, 'title' | 'description' | 'tags' | 'visibility'>>): Promise<Work>;
-  deleteWork(id: string): Promise<void>;
-  duplicateWork(id: string): Promise<Work>;
-  listVersions(workId: string): Promise<WorkVersion[]>;
-  saveVersion(workId: string, input: { script: string; params: unknown; spec: unknown; message: string; agentSessionId?: string | number; thumbnail?: Blob }): Promise<WorkVersion>;
-  publishWork(id: string, input: { visibility: Visibility; description?: string; tags?: string[] }): Promise<Work>;
+  // /api/me
+  me(): Promise<Me>;
+  updateMe(patch: { displayName?: string; bio?: string; handle?: string }): Promise<Me>;
+  changeEmail(input: { email: string; password: string }): Promise<Me>;
+  changePassword(input: { currentPassword?: string; newPassword: string }): Promise<void>;
+  uploadAvatar(file: Blob): Promise<Me>;
+  deleteAvatar(): Promise<Me>;
+  sessions(): Promise<Session[]>;
+  revokeSession(id: string): Promise<void>;
+  myFavorites(cursor?: string): Promise<Page<GalleryItem>>;
+  myLikes(cursor?: string): Promise<Page<GalleryItem>>;
+  deleteAccount(input: { confirmHandle: string; password?: string }): Promise<void>;
 
-  listCommunity(input: { sort: 'new' | 'popular'; q?: string; tag?: string; cursor?: string }): Promise<Page<CommunityWork>>;
-  getCommunityWork(id: string): Promise<CommunityWork>;
-  like(id: string, on: boolean): Promise<{ likes: number; likedByMe: boolean }>;
-  favorite(id: string, on: boolean): Promise<{ favorites: number; favoritedByMe: boolean }>;
+  // /api/users
+  user(handle: string): Promise<UserProfile>;
+  userWorks(handle: string, cursor?: string): Promise<Page<GalleryItem>>;
+
+  // /api/works
+  listWorks(input?: { q?: string; sort?: WorkSort; visibility?: Visibility; trash?: boolean; cursor?: string }): Promise<Page<Work>>;
+  createWork(input: { title?: string; description?: string; tags?: string[]; license?: string; allowRemix?: boolean; script?: string; params?: Record<string, unknown>; spec?: Record<string, unknown>; message?: string; agentSessionId?: string }): Promise<WorkDetail>;
+  getWork(id: string): Promise<WorkDetail>;
+  updateWork(id: string, patch: { title?: string; description?: string; tags?: string[]; license?: string; allowRemix?: boolean }): Promise<WorkDetail>;
+  /** Moves the work to the recycle bin. */
+  trashWork(id: string): Promise<void>;
+  deleteWorkPermanently(id: string): Promise<void>;
+  restoreWork(id: string): Promise<WorkDetail>;
+  duplicateWork(id: string, title?: string): Promise<WorkDetail>;
+  listVersions(id: string): Promise<VersionMeta[]>;
+  getVersion(id: string, versionId: string): Promise<Version>;
+  createVersion(id: string, input: { script: string; params?: Record<string, unknown>; spec?: Record<string, unknown>; message?: string; agentSessionId?: string; parentVersionId?: string }): Promise<Version>;
+  restoreVersion(id: string, versionId: string): Promise<Version>;
+  uploadVersionFile(id: string, versionId: string, kind: FileKind, file: Blob, filename: string): Promise<PlatformFile>;
+  /** Downloads the `*.forma.json` bundle. */
+  exportWork(id: string, versionId?: string): Promise<{ blob: Blob; filename: string }>;
+  importWork(bundle: unknown): Promise<WorkDetail>;
+  publishWork(id: string, input: PublishInput): Promise<WorkDetail>;
+  unpublishWork(id: string): Promise<WorkDetail>;
+
+  // /api/community
+  listCommunity(input: { sort: CommunitySort; q?: string; tag?: string; cursor?: string }): Promise<Page<GalleryItem>>;
+  communityTags(): Promise<Array<{ tag: string; count: number }>>;
+  getCommunityWork(id: string): Promise<CommunityWorkDetail>;
+  listRemixes(id: string, cursor?: string): Promise<Page<GalleryItem>>;
+  like(id: string, on: boolean): Promise<{ liked: boolean; count: number }>;
+  favorite(id: string, on: boolean): Promise<{ favorited: boolean; count: number }>;
   listComments(id: string, cursor?: string): Promise<Page<Comment>>;
-  addComment(id: string, body: string): Promise<Comment>;
-  remix(id: string): Promise<Work>;
-  report(id: string, reason: string): Promise<void>;
-  listFavorites(cursor?: string): Promise<Page<CommunityWork>>;
-  userProfile(handle: string): Promise<{ user: import('./platformTypes').PublicUser & { bio?: string }; works: CommunityWork[] }>;
+  addComment(id: string, body: string, parentId?: string): Promise<Comment>;
+  editComment(commentId: string, body: string): Promise<Comment>;
+  deleteComment(commentId: string): Promise<void>;
+  /** Copies the published version into a new private work of mine. */
+  remix(id: string, title?: string): Promise<Work & { canEdit?: boolean }>;
+  report(input: { targetType: ReportTargetType; targetId: string; reason: ReportReason; details?: string }): Promise<{ id: string }>;
+
+  // /api/admin (moderator / admin)
+  adminReports(input: { status: ReportStatus; cursor?: string }): Promise<Page<AdminReport>>;
+  resolveReport(id: string, input: { status: Exclude<ReportStatus, 'open'>; action?: ModerationAction; note?: string }): Promise<void>;
+}
+
+export type WorkSort = 'updated' | 'created' | 'title';
+export type CommunitySort = 'popular' | 'new' | 'top';
+export interface PublishInput {
+  visibility?: Exclude<Visibility, 'private'>;
+  versionId?: string;
+  title?: string;
+  description?: string;
+  tags?: string[];
+  license?: string;
+  allowRemix?: boolean;
 }

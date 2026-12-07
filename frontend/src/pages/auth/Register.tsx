@@ -3,12 +3,32 @@ import { Link, Navigate, useNavigate, useSearchParams } from 'react-router-dom';
 import { ApiError } from '../../api';
 import { AuthFrame } from '../../components/AppShell';
 import { useAuth } from '../../store/auth';
-import { EMAIL_RE, errMsg, safeNext } from './Login';
+import { toast } from '../../store/toast';
+import { EMAIL_RE, errMsg, OAuthButtons, safeNext } from './Login';
 import '../pages.css';
 
-export const HANDLE_RE = /^[a-z0-9_]{3,20}$/;
+/** platform: handle 3–30, a-z0-9_- */
+export const HANDLE_RE = /^[a-z0-9_-]{3,30}$/;
+export const HANDLE_HINT = '3–30 位小写字母、数字、_ 或 -';
 
-type Errs = Partial<Record<'email' | 'handle' | 'password' | 'confirm' | 'form', string>>;
+type Errs = Partial<Record<'email' | 'handle' | 'displayName' | 'password' | 'confirm' | 'form', string>>;
+
+/** Maps `validation_error` details ([{path, message}]) and conflict codes onto form fields. */
+export function fieldErrors(err: unknown, fields: string[]): Record<string, string> | null {
+  if (!(err instanceof ApiError)) return null;
+  if (err.code === 'email_taken') return { email: err.message };
+  if (err.code === 'handle_taken') return { handle: err.message };
+  if (err.code === 'validation_error' && Array.isArray(err.details)) {
+    const out: Record<string, string> = {};
+    for (const d of err.details as Array<{ path?: string | string[]; message?: string }>) {
+      const p = Array.isArray(d.path) ? d.path.join('.') : String(d.path ?? '').replace(/^\//, '');
+      const f = fields.find((x) => p === x || p.endsWith(`.${x}`) || p.endsWith(`/${x}`));
+      if (f) out[f] = d.message ?? '格式不正确';
+    }
+    return Object.keys(out).length ? out : null;
+  }
+  return null;
+}
 
 export default function Register() {
   const [sp] = useSearchParams();
@@ -16,7 +36,7 @@ export default function Register() {
   const status = useAuth((s) => s.status);
   const register = useAuth((s) => s.register);
   const nav = useNavigate();
-  const [f, setF] = useState({ email: '', handle: '', password: '', confirm: '' });
+  const [f, setF] = useState({ email: '', handle: '', displayName: '', password: '', confirm: '' });
   const [errors, setErrors] = useState<Errs>({});
   const [busy, setBusy] = useState(false);
 
@@ -28,21 +48,19 @@ export default function Register() {
     e.preventDefault();
     const er: Errs = {};
     if (!EMAIL_RE.test(f.email.trim())) er.email = '请输入有效的邮箱地址';
-    if (!HANDLE_RE.test(f.handle)) er.handle = '3–20 位小写字母、数字或下划线';
+    if (!HANDLE_RE.test(f.handle)) er.handle = HANDLE_HINT;
+    if (f.displayName.length > 50) er.displayName = '最多 50 个字符';
     if (f.password.length < 8) er.password = '密码至少 8 位';
     if (f.confirm !== f.password) er.confirm = '两次输入的密码不一致';
     setErrors(er);
     if (Object.keys(er).length) return;
     setBusy(true);
     try {
-      await register(f.email.trim(), f.password, f.handle);
+      await register({ email: f.email.trim(), password: f.password, handle: f.handle, displayName: f.displayName.trim() || undefined });
+      toast('注册成功，验证邮件已发送到你的邮箱');
       nav(next, { replace: true });
     } catch (err) {
-      const code = err instanceof ApiError ? err.code : '';
-      if (code.includes('email')) setErrors({ email: errMsg(err) });
-      else if (code.includes('handle')) setErrors({ handle: errMsg(err) });
-      else if (code.includes('password')) setErrors({ password: errMsg(err) });
-      else setErrors({ form: errMsg(err, '注册失败') });
+      setErrors(fieldErrors(err, ['email', 'handle', 'displayName', 'password']) ?? { form: errMsg(err, '注册失败') });
       setBusy(false);
     }
   }
@@ -73,10 +91,12 @@ export default function Register() {
   const q = sp.get('next') ? `?next=${encodeURIComponent(next)}` : '';
   return (
     <AuthFrame title="创建账号" subtitle="用对话做能打印的零件" footer={<>已有账号？<Link to={`/login${q}`}>登录</Link></>}>
+      <OAuthButtons next={next} />
       <form className="pg-form" onSubmit={submit} noValidate>
         {errors.form && <div className="pg-alert" role="alert">{errors.form}</div>}
         {field('email', '邮箱', 'email', 'email')}
-        {field('handle', '用户名', 'text', 'username', '个人主页地址：/u/用户名，3–20 位小写字母、数字或下划线')}
+        {field('handle', '用户名', 'text', 'username', `个人主页地址：/u/用户名，${HANDLE_HINT}`)}
+        {field('displayName', '显示名称（可选）', 'text', 'nickname', '留空则使用用户名')}
         {field('password', '密码', 'password', 'new-password', '至少 8 位')}
         {field('confirm', '确认密码', 'password', 'new-password')}
         <button className="btn btn-primary pg-submit" disabled={busy}>

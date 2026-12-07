@@ -134,6 +134,8 @@ export interface ToolCall {
   ok: boolean;
   summary: string;
   rev?: number;
+  /** model_view render (docs/api.md). */
+  image_url?: string;
 }
 
 export interface ChatMessage {
@@ -169,7 +171,7 @@ export type AgentEvent =
   | { type: 'text_delta'; run_id: string; message_id: string; delta: string }
   | { type: 'message'; run_id: string; message: ChatMessage }
   | { type: 'tool_start'; run_id: string; call_id: string; tool: string; label: string }
-  | { type: 'tool_end'; run_id: string; call_id: string; tool: string; label: string; ok: boolean; summary: string; rev?: number }
+  | { type: 'tool_end'; run_id: string; call_id: string; tool: string; label: string; ok: boolean; summary: string; rev?: number; image_url?: string }
   | { type: 'revision'; revision: Revision }
   | { type: 'check'; rev: number; check: CheckReport }
   | { type: 'spec'; spec: Spec }

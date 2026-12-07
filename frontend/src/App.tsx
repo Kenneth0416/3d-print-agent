@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, type ReactNode } from 'react';
 import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { Toasts } from './components/Toasts';
-import { useAuth } from './store/auth';
+import { canModerate, useAuth } from './store/auth';
 
 const Workbench = lazy(() => import('./pages/Workbench'));
 const Login = lazy(() => import('./pages/auth/Login'));
@@ -16,6 +16,8 @@ const Favorites = lazy(() => import('./pages/Favorites'));
 const Profile = lazy(() => import('./pages/Profile'));
 const Settings = lazy(() => import('./pages/Settings'));
 const NotFound = lazy(() => import('./pages/NotFound'));
+const VerifyEmail = lazy(() => import('./pages/auth/VerifyEmail'));
+const AdminReports = lazy(() => import('./pages/admin/Reports'));
 
 function Loading() {
   return (
@@ -33,6 +35,16 @@ function RequireAuth({ children }: { children: ReactNode }) {
   if (status === 'unknown') return <Loading />;
   if (status === 'anon') return <Navigate to={`/login?next=${encodeURIComponent(loc.pathname + loc.search)}`} replace />;
   return <>{children}</>;
+}
+
+/** Moderator / admin pages. Others get a 404 (like the API). */
+function RequireModerator({ children }: { children: ReactNode }) {
+  const user = useAuth((s) => s.user);
+  return (
+    <RequireAuth>
+      {canModerate(user?.role) ? children : <NotFound />}
+    </RequireAuth>
+  );
 }
 
 function Home() {
@@ -55,7 +67,9 @@ export default function App() {
           <Route path="/login" element={<Login />} />
           <Route path="/register" element={<Register />} />
           <Route path="/forgot" element={<ForgotPassword />} />
+          <Route path="/reset-password" element={<ResetPassword />} />
           <Route path="/reset" element={<ResetPassword />} />
+          <Route path="/verify-email" element={<VerifyEmail />} />
           <Route path="/community" element={<Community />} />
           <Route path="/community/:id" element={<CommunityWork />} />
           <Route path="/u/:handle" element={<Profile />} />
@@ -64,6 +78,7 @@ export default function App() {
           <Route path="/favorites" element={<RequireAuth><Favorites /></RequireAuth>} />
           <Route path="/settings" element={<RequireAuth><Settings /></RequireAuth>} />
           <Route path="/w/:workId" element={<RequireAuth><Workbench /></RequireAuth>} />
+          <Route path="/admin/reports" element={<RequireModerator><AdminReports /></RequireModerator>} />
           <Route path="*" element={<NotFound />} />
         </Routes>
       </Suspense>

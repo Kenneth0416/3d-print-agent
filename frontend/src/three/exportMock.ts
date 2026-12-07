@@ -15,9 +15,10 @@ export async function exportMock(m: BracketDims, format: ExportFormat): Promise<
     return new Blob([data.buffer as ArrayBuffer], { type: 'model/stl' });
   }
   if (format === 'glb') {
-    // glTF is Y-up: rotate Z-up model.
+    // Standard glTF like the backend's: Y-up, metres.
     const wrap = new THREE.Group();
     wrap.rotation.x = -Math.PI / 2;
+    wrap.scale.setScalar(0.001);
     wrap.add(group);
     wrap.updateMatrixWorld(true);
     const buf = (await new GLTFExporter().parseAsync(wrap, { binary: true })) as ArrayBuffer;

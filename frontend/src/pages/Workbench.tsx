@@ -1,6 +1,6 @@
 // /w/:workId — the chat-driven parametric modeling workbench.
 import { useCallback, useEffect, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { platform } from '../api';
 import { useDevice } from '../hooks/useMedia';
 import { useWorkbench } from '../store/workbench';
@@ -27,6 +27,7 @@ const PHONE_TABS: Array<{ id: PhonePanel; label: string }> = [
 
 export default function Workbench() {
   const { workId = '' } = useParams();
+  const [search, setSearch] = useSearchParams();
   const device = useDevice();
   const loading = useWorkbench((s) => s.loading);
   const error = useWorkbench((s) => s.error);
@@ -40,17 +41,21 @@ export default function Workbench() {
     if (!workId) return;
     let alive = true;
     const { open, close } = useWorkbench.getState();
+    // /new hands over the first prompt and printer via the query; consume it once.
+    const first = { prompt: search.get('prompt') ?? undefined, printer: search.get('printer') ?? undefined, material: search.get('material') ?? undefined };
+    if (first.prompt || first.printer || first.material) setSearch({}, { replace: true });
     platform
       .getWork(workId)
       .then((w) => w.title)
       .catch(() => undefined)
       .then((t) => {
-        if (alive) void open(workId, { title: t });
+        if (alive) void open(workId, { title: t, ...first });
       });
     return () => {
       alive = false;
       close();
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [workId, retry]);
 
   useEffect(() => {
