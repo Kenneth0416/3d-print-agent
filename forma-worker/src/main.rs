@@ -11,7 +11,8 @@ fn main() {
         println!(
             "forma-worker {} — sandboxed forma evaluation service\n\
              env: FORMA_WORKER_BIND (default 0.0.0.0:8090), FORMA_WORKER_MEMORY_MB (2048),\n\
-             FORMA_WORKER_MAX_TIMEOUT_MS (30000), FORMA_WORKER_CONCURRENCY (#cpus), FORMA_WORKER_QUIET",
+             FORMA_WORKER_MAX_TIMEOUT_MS (30000), FORMA_WORKER_CONCURRENCY (#cpus),\n\
+             FORMA_WORKER_MAX_QUEUE (4 x concurrency), FORMA_WORKER_QUIET",
             forma_worker::VERSION
         );
         return;

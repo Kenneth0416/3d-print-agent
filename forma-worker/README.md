@@ -12,7 +12,7 @@
 ```bash
 # 本地
 cargo run --release                      # 監聽 0.0.0.0:8090
-cargo test --release                     # 27 個測試（含子進程沙箱、超時、內存超限）
+cargo test --release                     # 29 個測試（含子進程沙箱、超時、內存超限）
 
 # Docker（推薦的生產參數）
 docker build -t forma-worker forma-worker/
@@ -27,6 +27,7 @@ docker run --rm -p 8090:8090 \
 | `FORMA_WORKER_MEMORY_MB` | `2048` | 每個求值子進程的地址空間上限 |
 | `FORMA_WORKER_MAX_TIMEOUT_MS` | `30000` | 請求可設的 `timeout_ms` 上限 |
 | `FORMA_WORKER_CONCURRENCY` | CPU 核數 | 同時運行的求值子進程數，超出的請求排隊 |
+| `FORMA_WORKER_MAX_QUEUE` | 4 × 並發數 | 最多排隊的求值請求數；隊列滿時直接返回 503 `busy`（不讀請求體） |
 | `FORMA_WORKER_QUIET` | 未設 | 設置後不打印訪問日誌 |
 
 ## 沙箱
@@ -41,7 +42,7 @@ docker run --rm -p 8090:8090 \
 | 棧溢出 / 深遞歸 | 64 MB 棧的工作線程；forma 自身限制宏遞歸 16 層 | 507 `resource` 或 422 `eval` |
 | 寫文件 | `RLIMIT_FSIZE = 0` | — |
 | 讀主機文件 | `Scene.allow_fs_import = false`，`load()` 只能讀請求裡上傳的 `assets` | 422 `eval` |
-| 其他 | 清空環境變量、cwd `/`、`RLIMIT_NOFILE = 32`、`RLIMIT_CORE = 0`、`PR_SET_NO_NEW_PRIVS` | — |
+| 其他 | 清空環境變量、cwd `/`、`RLIMIT_NOFILE = 32`、`RLIMIT_CORE = 0`、`PR_SET_NO_NEW_PRIVS`、`oom_score_adj = 1000`（OOM 時先殺子進程而不是服務本身） | — |
 | 路徑參數 | 沒有任何接口接受文件路徑；導出文件名只允許 `[A-Za-z0-9_-]` | — |
 
 容器層再加：非 root 用戶（uid 10001）、只讀根文件系統、去掉所有 capabilities、`--pids-limit`。worker 本身不需要出站網絡，部署時應放在只有後端能訪問的內部網絡裡。
@@ -80,6 +81,7 @@ docker run --rm -p 8090:8090 \
 | HTTP | kind | 含義 |
 |---|---|---|
 | 400 | `bad_request` | JSON 格式錯、缺字段、未知打印機/材料、格式不支持、超出大小限制 |
+| 413 | `bad_request` | 請求體超過 24 MB |
 | 404 | `bad_request` | 沒有這個接口 |
 | 422 | `eval` | 腳本語法或求值錯誤、腳本沒產生零件、`load()` 讀磁碟被拒；有行號時帶 `line` |
 | 422 | `bounds` | 參數覆蓋未知或越界 |
@@ -87,6 +89,7 @@ docker run --rm -p 8090:8090 \
 | 504 | `timeout` | 超時被殺 |
 | 507 | `resource` | 內存超限、棧溢出 |
 | 500 | `internal` | worker 子進程崩潰或 forma panic |
+| 503 | `busy` | 求值隊列已滿，帶 `Retry-After: 1`，稍後重試 |
 
 ## 接口
 

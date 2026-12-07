@@ -10,7 +10,7 @@ use std::sync::Arc;
 use tower::ServiceExt;
 
 fn app(memory_mb: u64) -> axum::Router {
-    let limits = Limits { memory_bytes: memory_mb * 1024 * 1024, max_timeout_ms: 30_000, max_concurrency: 4 };
+    let limits = Limits { memory_bytes: memory_mb * 1024 * 1024, max_timeout_ms: 30_000, max_concurrency: 4, max_queue: 16 };
     let exe = std::path::PathBuf::from(env!("CARGO_BIN_EXE_forma-worker"));
     router(Arc::new(Sandbox::with_exe(limits, exe)))
 }
@@ -112,4 +112,26 @@ async fn concurrent_requests_are_isolated() {
         assert_eq!(st, StatusCode::OK);
         assert_eq!(v["bbox_mm"]["size"][0], i as f64);
     }
+}
+
+#[tokio::test]
+async fn full_queue_is_rejected_before_reading_body() {
+    let limits = Limits { memory_bytes: 2048 * 1024 * 1024, max_timeout_ms: 30_000, max_concurrency: 1, max_queue: 0 };
+    let sb = Arc::new(Sandbox::with_exe(limits, std::path::PathBuf::from(env!("CARGO_BIN_EXE_forma-worker"))));
+    let held = sb.try_admit().expect("first slot");
+    let (st, body, _) = post(router(sb.clone()), "/v1/eval", json!({ "script": "a = box(1,1,1)" })).await;
+    assert_eq!(st, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(js(&body)["kind"], "busy");
+    drop(held);
+    let (st, _, _) = post(router(sb), "/v1/eval", json!({ "script": "a = box(1,1,1)" })).await;
+    assert_eq!(st, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn oversized_body_is_a_json_error() {
+    let big = "#".repeat(forma_worker::server::MAX_BODY_BYTES + 10);
+    let (st, body, ct) = post(app(2048), "/v1/eval", json!({ "script": big })).await;
+    assert_eq!(st, StatusCode::PAYLOAD_TOO_LARGE);
+    assert_eq!(ct.as_deref(), Some("application/json"));
+    assert_eq!(js(&body)["kind"], "bad_request");
 }

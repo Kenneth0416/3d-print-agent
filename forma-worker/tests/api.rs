@@ -252,6 +252,10 @@ fn export_all_formats() {
     }
     let r = jobs::export(json!({ "script": BOX_LID, "format": "stl", "part": "lid" }).to_string().as_bytes());
     assert_eq!(r.status, 200);
+    // A single-part GLB keeps the part name as its node name (and is mm-scene → metres).
+    let r = jobs::export(json!({ "script": BOX_LID, "format": "glb", "part": "lid" }).to_string().as_bytes());
+    assert_eq!(r.status, 200, "{}", String::from_utf8_lossy(&r.body));
+    assert_eq!(glb_node_names(&r.body), vec!["lid".to_string()]);
     let r = jobs::export(json!({ "script": BOX_LID, "format": "exe" }).to_string().as_bytes());
     assert_eq!(r.status, 400);
     // Filenames are sanitised: no path traversal through headers.

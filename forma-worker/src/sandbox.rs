@@ -16,6 +16,7 @@ use crate::jobs::{self, JobResponse};
 use serde::{Deserialize, Serialize};
 use std::io::{Read, Write};
 use std::process::Stdio;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -32,19 +33,24 @@ pub struct Limits {
     pub memory_bytes: u64,
     pub max_timeout_ms: u64,
     pub max_concurrency: usize,
+    /// Requests allowed to wait for a free slot on top of `max_concurrency`; beyond that the
+    /// worker answers 503 `busy` before reading the request body.
+    pub max_queue: usize,
 }
 
 impl Limits {
     pub fn from_env() -> Self {
         let mb: u64 = env_num("FORMA_WORKER_MEMORY_MB", 2048);
+        let max_concurrency = env_num(
+            "FORMA_WORKER_CONCURRENCY",
+            std::thread::available_parallelism().map(|n| n.get() as u64).unwrap_or(2),
+        )
+        .max(1) as usize;
         Self {
             memory_bytes: mb * 1024 * 1024,
-            max_timeout_ms: env_num("FORMA_WORKER_MAX_TIMEOUT_MS", jobs::MAX_TIMEOUT_MS),
-            max_concurrency: env_num(
-                "FORMA_WORKER_CONCURRENCY",
-                std::thread::available_parallelism().map(|n| n.get() as u64).unwrap_or(2),
-            )
-            .max(1) as usize,
+            max_timeout_ms: env_num("FORMA_WORKER_MAX_TIMEOUT_MS", jobs::MAX_TIMEOUT_MS).max(50),
+            max_concurrency,
+            max_queue: env_num("FORMA_WORKER_MAX_QUEUE", (max_concurrency * 4) as u64) as usize,
         }
     }
 }
@@ -114,18 +120,19 @@ pub fn child_main(endpoint: &str) -> ! {
     std::process::exit(if ok { 0 } else { 4 });
 }
 
-fn parse_frame(raw: &[u8]) -> Option<JobResponse> {
+fn parse_frame(mut raw: Vec<u8>) -> Option<JobResponse> {
     let nl = raw.iter().position(|&b| b == b'\n')?;
     let header: FrameHeader = serde_json::from_slice(&raw[..nl]).ok()?;
-    let body = raw.get(nl + 1..)?;
-    if body.len() != header.body_len {
+    if raw.len() - (nl + 1) != header.body_len {
         return None;
     }
+    // Drop the header in place instead of copying a body of up to MAX_OUTPUT_BYTES.
+    raw.drain(..=nl);
     Some(JobResponse {
         status: header.status,
         content_type: header.content_type,
         headers: header.headers,
-        body: body.to_vec(),
+        body: raw,
     })
 }
 
@@ -139,10 +146,29 @@ fn apply_rlimits(memory_bytes: u64, cpu_secs: u64) -> std::io::Result<()> {
         }
         Ok(())
     }
+    // Make the kernel OOM killer pick a job child before the server process (best effort; raising
+    // one's own oom_score_adj needs no privileges). open/write/close are async-signal-safe.
+    // SAFETY: NUL-terminated literal path, stack buffer, fd closed before return.
+    unsafe {
+        let fd = libc::open(c"/proc/self/oom_score_adj".as_ptr(), libc::O_WRONLY | libc::O_CLOEXEC);
+        if fd >= 0 {
+            let v = b"1000";
+            libc::write(fd, v.as_ptr().cast(), v.len());
+            libc::close(fd);
+        }
+    }
     if memory_bytes > 0 {
         set(libc::RLIMIT_AS, memory_bytes)?;
     }
-    set(libc::RLIMIT_CPU, cpu_secs)?;
+    // Hard limit one second above the soft one: with soft == hard Linux sends SIGKILL instead of
+    // SIGXCPU, which would be misreported as an out-of-memory kill.
+    {
+        let lim = libc::rlimit { rlim_cur: cpu_secs as libc::rlim_t, rlim_max: (cpu_secs + 1) as libc::rlim_t };
+        // SAFETY: setrlimit is async-signal-safe and only reads `lim`.
+        if unsafe { libc::setrlimit(libc::RLIMIT_CPU, &lim) } != 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+    }
     set(libc::RLIMIT_FSIZE, 0)?;
     set(libc::RLIMIT_CORE, 0)?;
     set(libc::RLIMIT_NOFILE, 32)?;
@@ -158,17 +184,43 @@ fn apply_rlimits(memory_bytes: u64, cpu_secs: u64) -> std::io::Result<()> {
 pub struct Sandbox {
     limits: Limits,
     permits: Arc<Semaphore>,
+    admitted: Arc<AtomicUsize>,
     exe: std::path::PathBuf,
+}
+
+/// A request's place in the worker (running or queued); released on drop.
+pub struct Admission(Arc<AtomicUsize>);
+
+impl Drop for Admission {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::AcqRel);
+    }
 }
 
 impl Sandbox {
     pub fn new(limits: Limits) -> std::io::Result<Self> {
         let exe = std::env::current_exe()?;
-        Ok(Self { permits: Arc::new(Semaphore::new(limits.max_concurrency)), limits, exe })
+        Ok(Self::with_exe(limits, exe))
     }
 
     pub fn with_exe(limits: Limits, exe: std::path::PathBuf) -> Self {
-        Self { permits: Arc::new(Semaphore::new(limits.max_concurrency)), limits, exe }
+        Self {
+            permits: Arc::new(Semaphore::new(limits.max_concurrency)),
+            admitted: Arc::new(AtomicUsize::new(0)),
+            limits,
+            exe,
+        }
+    }
+
+    /// Reserve a running-or-queued slot, or `None` when `max_concurrency + max_queue` requests
+    /// are already in flight. Called before the request body is read, so an overloaded worker
+    /// neither buffers unbounded bodies nor builds an unbounded backlog of stale jobs.
+    pub fn try_admit(&self) -> Option<Admission> {
+        let cap = self.limits.max_concurrency + self.limits.max_queue;
+        self.admitted
+            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| (n < cap).then_some(n + 1))
+            .ok()
+            .map(|_| Admission(self.admitted.clone()))
     }
 
     pub fn limits(&self) -> &Limits {
@@ -177,7 +229,7 @@ impl Sandbox {
 
     /// Run one job in a child process and map every failure mode to a JSON error response.
     pub async fn run(&self, endpoint: &str, body: Vec<u8>) -> JobResponse {
-        let timeout_ms = jobs::requested_timeout_ms(&body).min(self.limits.max_timeout_ms.max(50));
+        let timeout_ms = jobs::requested_timeout_ms(&body).min(self.limits.max_timeout_ms);
         let _permit = match self.permits.acquire().await {
             Ok(p) => p,
             Err(_) => return JobResponse::error(503, "internal", "worker shutting down"),
@@ -235,7 +287,10 @@ impl Sandbox {
             };
             let read_err = async {
                 if let Some(s) = stderr.as_mut() {
-                    let _ = s.take(64 * 1024).read_to_end(&mut err).await;
+                    let _ = (&mut *s).take(64 * 1024).read_to_end(&mut err).await;
+                    // Keep draining (and discarding) so a chatty child never blocks on a full
+                    // stderr pipe and stalls until the timeout.
+                    let _ = tokio::io::copy(s, &mut tokio::io::sink()).await;
                 }
             };
             tokio::join!(read_out, read_err);
@@ -256,7 +311,7 @@ impl Sandbox {
                 if out.len() > MAX_OUTPUT_BYTES {
                     return JobResponse::error(507, "resource", "job output too large");
                 }
-                if let Some(resp) = parse_frame(&out) {
+                if let Some(resp) = parse_frame(out) {
                     return resp;
                 }
                 classify_crash(status.ok(), &String::from_utf8_lossy(&err))

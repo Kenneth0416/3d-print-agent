@@ -839,9 +839,14 @@ pub fn export(body: &[u8]) -> JobResponse {
     let bytes = if ext == "glb" {
         match &input.geometry {
             LoadedGeometry::Scene(s) => glb_bytes(s),
-            LoadedGeometry::Mesh(_) => {
-                let opts = Export3mfOptions::default();
-                input.export_to_format_bytes("glb", printer, material, &opts).map_err(|e| e.to_string())
+            LoadedGeometry::Mesh(m) => {
+                // Wrap in a one-part scene so the glTF node is named after the part (forma-print
+                // would name it "forma_mesh"), matching the "node name = part name" contract.
+                let mut s = Scene::new();
+                s.unit = Unit::Millimeter;
+                s.set_part(part.unwrap_or(&stem), m.clone())
+                    .map_err(|e| e.to_string())
+                    .and_then(|_| glb_bytes(&s))
             }
         }
     } else {
@@ -915,5 +920,6 @@ pub fn requested_timeout_ms(body: &[u8]) -> u64 {
         .ok()
         .and_then(|t| t.timeout_ms)
         .unwrap_or(DEFAULT_TIMEOUT_MS)
-        .clamp(50, MAX_TIMEOUT_MS)
+        .max(50)
+    // The upper bound is the configured `FORMA_WORKER_MAX_TIMEOUT_MS`, applied by the sandbox.
 }

@@ -66,10 +66,31 @@ async fn params(body: Bytes) -> Response {
     to_response(jobs::params(&body))
 }
 
+/// Admission control happens before the body is read, so an overloaded worker answers 503
+/// immediately instead of buffering up to `MAX_BODY_BYTES` per waiting request.
+async fn run_sandboxed(sb: AppState, ep: &str, req: axum::extract::Request) -> Response {
+    let Some(_slot) = sb.try_admit() else {
+        let mut r = to_response(JobResponse::error(503, "busy", "worker queue is full; retry later"));
+        r.headers_mut().insert(header::RETRY_AFTER, HeaderValue::from_static("1"));
+        return r;
+    };
+    let body = match axum::body::to_bytes(req.into_body(), MAX_BODY_BYTES).await {
+        Ok(b) => b,
+        Err(e) => {
+            return to_response(JobResponse::error(
+                413,
+                "bad_request",
+                format!("request body unreadable or larger than {MAX_BODY_BYTES} bytes: {e}"),
+            ))
+        }
+    };
+    to_response(sb.run(ep, body.to_vec()).await)
+}
+
 macro_rules! sandboxed {
     ($name:ident, $ep:literal) => {
-        async fn $name(State(sb): State<AppState>, body: Bytes) -> Response {
-            to_response(sb.run($ep, body.to_vec()).await)
+        async fn $name(State(sb): State<AppState>, req: axum::extract::Request) -> Response {
+            run_sandboxed(sb, $ep, req).await
         }
     };
 }
