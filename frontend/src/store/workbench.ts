@@ -63,6 +63,8 @@ interface State {
   draftParams: Record<string, number>;
   feedbackOpen: boolean;
   exportedRev: number | null;
+  /** Comparison view: candidate group or arbitrary versions (UI). */
+  comparing: { revs: number[]; group?: string } | null;
 
   open(id: string, opts?: { title?: string }): Promise<void>;
   close(): void;
@@ -88,9 +90,11 @@ interface State {
   setSelection(s: ViewSelection | null): void;
   setFeedbackOpen(v: boolean): void;
   markExported(rev: number): void;
+  setComparing(c: { revs: number[]; group?: string } | null): void;
 }
 
 let unsubscribe: (() => void) | null = null;
+let committing = false;
 
 const errMsg = (e: unknown) => (e instanceof ApiError || e instanceof Error ? e.message : String(e));
 
@@ -191,10 +195,11 @@ export const useWorkbench = create<State>((set, get) => {
     draftParams: {},
     feedbackOpen: false,
     exportedRev: null,
+    comparing: null,
 
     async open(id, opts) {
       get().close();
-      set({ projectId: id, loading: true, error: null, project: null, messages: [], revisions: [], live: null, viewRev: null, compare: [], selection: null, focusIssue: null });
+      set({ projectId: id, loading: true, error: null, project: null, messages: [], revisions: [], live: null, viewRev: null, compare: [], selection: null, focusIssue: null, draftParams: {}, feedbackOpen: false, comparing: null });
       try {
         const [pr, project] = await Promise.all([
           workbench.printers(),
@@ -273,14 +278,23 @@ export const useWorkbench = create<State>((set, get) => {
 
     async commitParams() {
       const { projectId, project, draftParams } = get();
-      if (!projectId || !project || !Object.keys(draftParams).length) return;
+      if (!projectId || !project || committing) return;
+      // Only send values that actually differ from the head.
+      const changed = Object.fromEntries(Object.entries(draftParams).filter(([k, v]) => project.head.params.find((p) => p.name === k)?.value !== v));
+      if (!Object.keys(changed).length) {
+        if (Object.keys(draftParams).length) set({ draftParams: {} });
+        return;
+      }
+      committing = true;
       try {
-        const r = await workbench.setParams(projectId, project.head.rev, draftParams);
+        const r = await workbench.setParams(projectId, project.head.rev, changed);
         set((s) => ({ project: s.project ? { ...s.project, head: r } : s.project, viewRev: r, draftParams: {} }));
         await refreshRevisions();
       } catch (e) {
         set({ draftParams: {} });
         toast(errMsg(e), 'error');
+      } finally {
+        committing = false;
       }
     },
 
@@ -379,6 +393,7 @@ export const useWorkbench = create<State>((set, get) => {
     setSelection: (selection) => set({ selection }),
     setFeedbackOpen: (feedbackOpen) => set({ feedbackOpen }),
     markExported: (rev) => set({ exportedRev: rev }),
+    setComparing: (comparing) => set({ comparing }),
   };
 });
 

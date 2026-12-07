@@ -1,0 +1,167 @@
+/* 3D viewer + model thumbnails. All classes are prefixed vw-. */
+.vw-root {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--bg);
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+/* One-finger rotate / pinch zoom / two-finger pan belong to OrbitControls, never to page scrolling.
+   (A library sets an inline touch-action on the canvas, hence !important.) */
+.vw-root .vw-canvas,
+.vw-root canvas {
+  touch-action: none !important;
+  display: block;
+}
+.vw-root.vw-hover canvas { cursor: pointer; }
+
+.vw-empty,
+.vw-error {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  pointer-events: none;
+  text-align: center;
+}
+.vw-empty span {
+  padding: 8px 14px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.85);
+  border: 1px solid var(--border);
+  color: var(--muted);
+  font-size: 13px;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04);
+}
+.vw-error { color: var(--err); font-weight: 500; }
+.vw-error::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: rgba(245, 245, 245, 0.6);
+  z-index: -1;
+}
+
+.vw-loading {
+  position: absolute;
+  top: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 6px;
+  border-radius: 999px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow);
+  pointer-events: none;
+  line-height: 0;
+}
+.vw-spinner {
+  display: inline-block;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  border: 2px solid var(--accent-soft);
+  border-top-color: var(--accent);
+  animation: vw-spin 0.8s linear infinite;
+}
+@keyframes vw-spin { to { transform: rotate(360deg); } }
+
+/* Issue pins: a DOM layer over the canvas; each pin is a 0×0 anchor that the viewer translates to its
+   projected 3D point every frame, with a pulsing ring + label to the right. */
+.vw-labels {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+.vw-pin {
+  --c: #d92d20;
+  position: absolute;
+  left: 0;
+  top: 0;
+  will-change: transform;
+  width: 0;
+  height: 0;
+  pointer-events: none;
+  font-family: var(--font);
+}
+.vw-pin-warning { --c: #f79009; }
+.vw-pin-info { --c: #0a6dd9; }
+.vw-pin-ring {
+  position: absolute;
+  left: -9px;
+  top: -9px;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  border: 2px solid var(--c);
+  opacity: 0.8;
+  animation: vw-pulse 1.6s ease-out infinite;
+}
+.vw-pin.is-focus .vw-pin-ring { border-width: 3px; }
+.vw-pin-label {
+  position: absolute;
+  left: 12px;
+  top: -11px;
+  max-width: 180px;
+  padding: 2px 8px;
+  border-radius: var(--r-sm);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--c);
+  color: var(--text);
+  font-size: 12px;
+  line-height: 18px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.08);
+}
+.vw-pin.is-focus .vw-pin-label { font-weight: 600; max-width: 240px; box-shadow: var(--shadow); }
+@media (max-width: 767px) {
+  .vw-pin-label { max-width: 120px; font-size: 11px; }
+  .vw-pin:not(.is-focus) .vw-pin-label { display: none; }
+}
+@keyframes vw-pulse {
+  0% { transform: scale(0.6); opacity: 0.9; }
+  100% { transform: scale(1.8); opacity: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .vw-pin-ring { animation: none; }
+  .vw-spinner { animation-duration: 2.4s; }
+}
+
+/* Thumbnails */
+.vw-thumb {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: var(--surface-2);
+  color: var(--border-strong);
+}
+.vw-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  max-width: none;
+}
+.vw-thumb-empty { display: flex; color: #b8c0cc; }
+.vw-thumb-loading {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(100deg, transparent 30%, rgba(255, 255, 255, 0.7) 50%, transparent 70%) var(--hover);
+  background-size: 200% 100%;
+  animation: vw-shimmer 1.4s linear infinite;
+}
+@keyframes vw-shimmer { from { background-position: 150% 0; } to { background-position: -50% 0; } }
+@media (prefers-reduced-motion: reduce) { .vw-thumb-loading { animation: none; } }

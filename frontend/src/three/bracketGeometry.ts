@@ -68,16 +68,14 @@ export function buildBracket(m: BracketDims, material?: THREE.Material): THREE.G
     ribs(m).forEach((x, i) => {
       const tri = new THREE.Shape();
       tri.moveTo(0, 0);
-      tri.lineTo(g, 0);
+      tri.lineTo(-g, 0);
       tri.lineTo(0, g);
       tri.lineTo(0, 0);
-      // Shape lives in (Y', Z') = (distance from wall towards -Y, height). Extrude along X.
+      // Shape lives in (Y', Z') = (offset from the wall's inner face, negative = towards -Y; height).
       const geo = new THREE.ExtrudeGeometry(tri, { depth: t, bevelEnabled: false });
-      // Extrusion axis is +Z; rotate so it becomes +X, then map shape X→-Y, shape Y→+Z.
-      geo.rotateY(Math.PI / 2); // shape (x,y,z) → (z, y, -x)
-      geo.rotateX(Math.PI / 2); // (x, y, z) → (x, -z, y)
-      // After both rotations: shapeX → +Y... flip to point away from wall.
-      geo.scale(1, -1, 1);
+      // Proper rotations only (no mirroring, which would flip the triangle winding inside-out):
+      geo.rotateY(Math.PI / 2); // (x, y, z) → (z, y, -x)
+      geo.rotateX(Math.PI / 2); // (x, y, z) → (x, -z, y)  ⇒ shapeX → +Y, shapeY → +Z, extrusion → +X
       geo.translate(x - t / 2, m.W - m.T, m.T);
       const rib = new THREE.Mesh(geo, mat);
       rib.name = `rib_${i}`;
