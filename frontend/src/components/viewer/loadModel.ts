@@ -211,7 +211,8 @@ export function meshMatchesPart(mesh: THREE.Object3D, part: string | undefined):
 
 /** Unit direction from target to camera for each view preset (Z-up). */
 export const VIEW_DIRS = {
-  iso: new THREE.Vector3(1, -1.25, 0.95).normalize(),
+  // AutoCAD SE Isometric: azimuth -45°, elevation 35.26° (arctan 1/√2).
+  iso: new THREE.Vector3(1, -1, 1).normalize(),
   front: new THREE.Vector3(0, -1, 0),
   right: new THREE.Vector3(1, 0, 0),
   top: new THREE.Vector3(0, -0.0015, 1).normalize(),

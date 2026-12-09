@@ -1,9 +1,9 @@
 // forma 3D viewer: Z-up millimetre world, CAD-style shading + edges, print bed, issue overlays and part picking.
+// Navigation follows AutoCAD (see CadControls.tsx) with a ViewCube and a perspective / orthographic toggle.
 import { useEffect, useMemo, useRef, useState, type JSX, type RefObject } from 'react';
 import * as THREE from 'three';
 import { Canvas, useFrame, useThree, type ThreeEvent } from '@react-three/fiber';
-import { ContactShadows, Edges, GizmoHelper, GizmoViewport, OrbitControls } from '@react-three/drei';
-import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib';
+import { ContactShadows, Edges } from '@react-three/drei';
 import type { Issue, Revision, Severity, Vec3, ViewSelection } from '../../api/types';
 import type { ViewPreset } from '../../store/workbench';
 import { parseMockGlbUrl } from '../../three/bracketGeometry';
@@ -14,7 +14,6 @@ import {
   VIEW_DIRS,
   buildMockModel,
   disposeModel,
-  fitDistance,
   getMockModel,
   loadModel,
   meshMatchesPart,
@@ -22,6 +21,9 @@ import {
   partLabel,
   type Model,
 } from './loadModel';
+import { CadNav, anglesFromDir } from './cadNav';
+import { CadControls } from './CadControls';
+import { ViewCube } from './ViewCube';
 import './viewer.css';
 
 export interface ViewerProps {
@@ -31,10 +33,21 @@ export interface ViewerProps {
   showIssues: boolean;
   focusIssue: Issue | null;
   view: ViewPreset;
+  /** Bumped on every preset request, so picking the same preset again re-applies it. */
+  viewSeq?: number;
   selection: ViewSelection | null;
   onSelect(sel: ViewSelection | null): void;
   buildVolume?: Vec3;
   className?: string;
+}
+
+const ORTHO_KEY = 'forma.viewer.ortho';
+function readOrtho(): boolean {
+  try {
+    return localStorage.getItem(ORTHO_KEY) === '1';
+  } catch {
+    return false;
+  }
 }
 
 const SEVERITY_COLOR: Record<Severity, string> = { error: '#D92D20', warning: '#F79009', info: '#0A6DD9' };
@@ -55,10 +68,28 @@ function mix(a: string, b: string, k: number): string {
 // ---------------------------------------------------------------------------------------------
 
 export function Viewer(props: ViewerProps): JSX.Element {
-  const { revision, overrideDims, issues, showIssues, focusIssue, view, selection, onSelect, buildVolume, className } = props;
+  const { revision, overrideDims, issues, showIssues, focusIssue, view, viewSeq = 0, selection, onSelect, buildVolume, className } = props;
   const url = revision && revision.rev !== 0 ? revision.glb_url || '' : '';
   const isMock = !!url && parseMockGlbUrl(url) !== null;
   const reducedMotion = useMedia('(prefers-reduced-motion: reduce)');
+  const [nav] = useState(() => new CadNav(FOV));
+  const [ortho, setOrtho] = useState(readOrtho);
+  const toggleOrtho = () =>
+    setOrtho((o) => {
+      try {
+        localStorage.setItem(ORTHO_KEY, o ? '0' : '1');
+      } catch {
+        /* private mode */
+      }
+      return !o;
+    });
+  // Orbit around the selected point (AutoCAD orbits around the selection).
+  const selPoint = selection?.point_mm;
+  const pivotRef = useRef<THREE.Vector3 | null>(null);
+  useEffect(() => {
+    pivotRef.current = selPoint ? new THREE.Vector3(selPoint.x, selPoint.y, selPoint.z) : null;
+  }, [selPoint]);
+  const getPivot = useMemo(() => () => pivotRef.current, []);
 
   // Mock geometry: built synchronously (cached by url); slider overrides build a throwaway preview.
   const baseMock = useMemo(() => (isMock ? getMockModel(url) : null), [isMock, url]);
@@ -110,7 +141,7 @@ export function Viewer(props: ViewerProps): JSX.Element {
         frameloop="demand"
         dpr={[1, 2]}
         gl={{ antialias: true, alpha: true }}
-        camera={{ fov: FOV, near: 0.5, far: 20000, up: [0, 0, 1], position: [200, -250, 190] }}
+        camera={nav.persp}
         onPointerMissed={(e) => {
           if (e.type === 'click') onSelect(null);
         }}
@@ -122,11 +153,15 @@ export function Viewer(props: ViewerProps): JSX.Element {
           showIssues={issuesOn}
           focusIssue={focusIssue}
           view={view}
+          viewSeq={viewSeq}
           selection={selection}
           onSelect={onSelect}
           buildVolume={buildVolume ?? DEFAULT_BED}
           reducedMotion={reducedMotion}
           setHover={setHover}
+          nav={nav}
+          ortho={ortho}
+          getPivot={getPivot}
         />
         <LabelProjector layer={labelLayer} pinsKey={pinsKey} />
       </Canvas>
@@ -145,6 +180,7 @@ export function Viewer(props: ViewerProps): JSX.Element {
           </div>
         ))}
       </div>
+      <ViewCube nav={nav} ortho={ortho} onToggleOrtho={toggleOrtho} getPivot={getPivot} />
       {!url && (
         <div className="vw-empty">
           <span>还没有模型 · 在对话里描述你要做的零件</span>
@@ -173,14 +209,20 @@ interface SceneProps {
   showIssues: boolean;
   focusIssue: Issue | null;
   view: ViewPreset;
+  viewSeq: number;
   selection: ViewSelection | null;
   onSelect(sel: ViewSelection | null): void;
   buildVolume: Vec3;
   reducedMotion: boolean;
   setHover(v: boolean): void;
+  nav: CadNav;
+  ortho: boolean;
+  getPivot(): THREE.Vector3 | null;
 }
 
-function Scene({ model, fitModel, issues, showIssues, focusIssue, view, selection, onSelect, buildVolume, reducedMotion, setHover }: SceneProps) {
+function Scene(props: SceneProps) {
+  const { model, fitModel, issues, showIssues, focusIssue, view, viewSeq, selection, onSelect, buildVolume, reducedMotion, setHover, nav, ortho, getPivot } = props;
+  const pickRoot = useRef<THREE.Group>(null);
   const fitBox = fitModel && !fitModel.bbox.isEmpty() ? fitModel.bbox : null;
   const scaleBox = model && !model.bbox.isEmpty() ? model.bbox : fitBox;
   const radius = useMemo(() => (scaleBox ? scaleBox.getBoundingSphere(new THREE.Sphere()).radius : 60), [scaleBox]);
@@ -204,6 +246,7 @@ function Scene({ model, fitModel, issues, showIssues, focusIssue, view, selectio
 
       {model && (
         <ModelMeshes
+          groupRef={pickRoot}
           model={model}
           issues={issues}
           showIssues={showIssues}
@@ -216,12 +259,8 @@ function Scene({ model, fitModel, issues, showIssues, focusIssue, view, selectio
       {showIssues && <IssueOverlays issues={issues} focusIssue={focusIssue} radius={radius} />}
       {selection && <SelectionMarker selection={selection} model={model} radius={radius} />}
 
-      <OrbitControls makeDefault enableDamping dampingFactor={0.12} rotateSpeed={0.8} zoomSpeed={0.9} />
-      <CameraRig fitBox={fitBox} bedSize={buildVolume} view={view} focusBox={focusBox} reducedMotion={reducedMotion} />
-
-      <GizmoHelper alignment="bottom-right" margin={[48, 48]}>
-        <GizmoViewport axisColors={['#e5484d', '#2f9e5b', '#0a6dd9']} labelColor="#ffffff" axisHeadScale={0.85} />
-      </GizmoHelper>
+      <CadControls nav={nav} pickRoot={pickRoot} getPivot={getPivot} ortho={ortho} />
+      <CameraRig nav={nav} fitBox={fitBox} bedSize={buildVolume} view={view} viewSeq={viewSeq} focusBox={focusBox} reducedMotion={reducedMotion} />
     </>
   );
 }
@@ -230,6 +269,7 @@ function Scene({ model, fitModel, issues, showIssues, focusIssue, view, selectio
 // Model
 
 function ModelMeshes({
+  groupRef,
   model,
   issues,
   showIssues,
@@ -237,7 +277,7 @@ function ModelMeshes({
   selection,
   onSelect,
   setHover,
-}: Pick<SceneProps, 'issues' | 'showIssues' | 'focusIssue' | 'selection' | 'onSelect' | 'setHover'> & { model: Model }) {
+}: Pick<SceneProps, 'issues' | 'showIssues' | 'focusIssue' | 'selection' | 'onSelect' | 'setHover'> & { model: Model; groupRef: RefObject<THREE.Group | null> }) {
   // Issues that only name a part are shown by tinting that part.
   const partIssues = useMemo(() => (showIssues ? issues.filter((i) => i.part && !i.bbox_mm && !i.location_mm) : []), [issues, showIssues]);
 
@@ -275,7 +315,7 @@ function ModelMeshes({
   };
 
   return (
-    <group>
+    <group ref={groupRef}>
       {model.meshes.map((mesh, i) => (
         <group key={mesh.uuid}>
           <mesh
@@ -496,150 +536,94 @@ function SelectionMarker({ selection, model, radius }: { selection: ViewSelectio
 }
 
 // ---------------------------------------------------------------------------------------------
-// Camera
-
-interface Anim {
-  t0: number;
-  dur: number;
-  fromTarget: THREE.Vector3;
-  toTarget: THREE.Vector3;
-  fromDir: THREE.Vector3;
-  rot: THREE.Quaternion;
-  fromDist: number;
-  toDist: number;
-}
-
-const easeInOut = (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
+// Camera: fitting, issue focus and view presets on top of CadNav (input lives in CadControls).
 
 function CameraRig({
+  nav,
   fitBox,
   bedSize,
   view,
+  viewSeq,
   focusBox,
   reducedMotion,
 }: {
+  nav: CadNav;
   fitBox: THREE.Box3 | null;
   bedSize: Vec3;
   view: ViewPreset;
+  viewSeq: number;
   focusBox: THREE.Box3 | null;
   reducedMotion: boolean;
 }) {
-  const camera = useThree((s) => s.camera) as THREE.PerspectiveCamera;
-  const controls = useThree((s) => s.controls) as OrbitControlsImpl | null;
-  const size = useThree((s) => s.size);
-  const invalidate = useThree((s) => s.invalidate);
-  const anim = useRef<Anim | null>(null);
-  const fit = useRef<{ center: THREE.Vector3; size: THREE.Vector3; radius: number; dist: number } | null>(null);
+  const fit = useRef<{ center: THREE.Vector3; size: THREE.Vector3; radius: number } | null>(null);
   const viewRef = useRef(view);
-  const aspect = size.width / Math.max(size.height, 1);
-  const aspectRef = useRef(aspect);
+  const bedW = bedSize[0] > 0 ? bedSize[0] : DEFAULT_BED[0];
+  const bedD = bedSize[1] > 0 ? bedSize[1] : DEFAULT_BED[1];
+  const bedH = bedSize[2] > 0 ? bedSize[2] : DEFAULT_BED[2];
+
+  // Fit on first load and whenever the model's bbox changes a lot; small edits keep the user's view.
   useEffect(() => {
-    aspectRef.current = aspect;
-  }, [aspect]);
-
-  const setClipping = (dist: number, radius: number) => {
-    camera.near = Math.max(0.05, Math.min(dist * 0.01, radius * 0.1));
-    camera.far = dist * 20 + Math.max(bedSize[0], bedSize[1]) * 4;
-    camera.updateProjectionMatrix();
-    if (controls) controls.maxDistance = Math.max(dist * 8, 1500);
-  };
-
-  const goTo = (target: THREE.Vector3, dir: THREE.Vector3, dist: number, instant: boolean) => {
-    if (!controls) return;
-    const offset = camera.position.clone().sub(controls.target);
-    const fromDist = offset.length() || dist;
-    const fromDir = offset.normalize();
-    if (instant || reducedMotion || fromDir.lengthSq() === 0) {
-      anim.current = null;
-      controls.target.copy(target);
-      camera.position.copy(target).addScaledVector(dir, dist);
-      controls.update();
-      invalidate();
-      return;
-    }
-    anim.current = {
-      t0: performance.now(),
-      dur: 520,
-      fromTarget: controls.target.clone(),
-      toTarget: target.clone(),
-      fromDir,
-      rot: new THREE.Quaternion().setFromUnitVectors(fromDir, dir.clone().normalize()),
-      fromDist,
-      toDist: dist,
-    };
-    invalidate();
-  };
-
-  // Stop any animation as soon as the user grabs the controls.
-  useEffect(() => {
-    if (!controls) return;
-    const stop = () => (anim.current = null);
-    controls.addEventListener('start', stop);
-    return () => controls.removeEventListener('start', stop);
-  }, [controls]);
-
-  // Fit on first load and whenever the model's bbox changes a lot.
-  useEffect(() => {
-    if (!controls) return;
-    const box = fitBox ?? new THREE.Box3(new THREE.Vector3(-bedSize[0] / 3, -bedSize[1] / 3, 0), new THREE.Vector3(bedSize[0] / 3, bedSize[1] / 3, 20));
+    const box = fitBox ?? new THREE.Box3(new THREE.Vector3(-bedW / 3, -bedD / 3, 0), new THREE.Vector3(bedW / 3, bedD / 3, 20));
     const center = box.getCenter(new THREE.Vector3());
     const bsize = box.getSize(new THREE.Vector3());
     const radius = box.getBoundingSphere(new THREE.Sphere()).radius;
+    // The bed is drawn centred under the model (see Scene), so the scene box is too.
+    const scene = new THREE.Box3(
+      new THREE.Vector3(center.x - bedW / 2, center.y - bedD / 2, 0),
+      new THREE.Vector3(center.x + bedW / 2, center.y + bedD / 2, bedH),
+    ).union(box);
+    nav.setScene(box, scene, reducedMotion);
     const prev = fit.current;
     if (prev) {
       const ratio = (a: number, b: number) => Math.max(a, 1) / Math.max(b, 1);
-      const sizeChange = Math.max(...[0, 1, 2].map((k) => {
-        const r = ratio(bsize.getComponent(k), prev.size.getComponent(k));
-        return Math.max(r, 1 / r);
-      }));
+      const sizeChange = Math.max(
+        ...[0, 1, 2].map((k) => {
+          const r = ratio(bsize.getComponent(k), prev.size.getComponent(k));
+          return Math.max(r, 1 / r);
+        }),
+      );
       const moved = center.distanceTo(prev.center) / Math.max(prev.radius, 1);
       if (sizeChange < 1.5 && moved < 0.35) return;
     }
-    const dist = fitDistance(radius, FOV, aspectRef.current);
-    fit.current = { center, size: bsize, radius, dist };
-    setClipping(dist, radius);
-    goTo(center, VIEW_DIRS[viewRef.current], dist, !prev);
-  }, [fitBox, controls]);
+    fit.current = { center, size: bsize, radius };
+    if (!prev) {
+      const { theta, phi } = anglesFromDir(VIEW_DIRS[viewRef.current]);
+      nav.animateTo(nav.framing(box, theta, phi), 0);
+    } else nav.animateTo(nav.framing(box), nav.reducedMotion ? 0 : 520);
+  }, [fitBox, nav, bedW, bedD, bedH, reducedMotion]);
 
-  // Focused issue: frame it, keeping the current viewing direction; back to the model fit when cleared.
+  // Focused issue: frame it, keeping the current viewing direction; back to the extents when cleared.
   const hadFocus = useRef(false);
   useEffect(() => {
-    if (!controls) return;
-    const dir = camera.position.clone().sub(controls.target).normalize();
     if (focusBox && !focusBox.isEmpty()) {
       hadFocus.current = true;
-      const center = focusBox.getCenter(new THREE.Vector3());
-      const r = Math.max(focusBox.getBoundingSphere(new THREE.Sphere()).radius, 6);
-      goTo(center, dir, fitDistance(r, FOV, aspectRef.current, 1.6), false);
-    } else if (hadFocus.current && fit.current) {
+      const box = focusBox.clone();
+      // Tiny boxes would zoom in absurdly far.
+      const c = box.getCenter(new THREE.Vector3());
+      box.union(new THREE.Box3().setFromCenterAndSize(c, new THREE.Vector3(12, 12, 12)));
+      nav.animateTo(nav.framing(box, nav.theta, nav.phi, 1.6), nav.reducedMotion ? 0 : 520);
+    } else if (hadFocus.current) {
       hadFocus.current = false;
-      goTo(fit.current.center, dir, fit.current.dist, false);
+      nav.zoomExtents();
     }
-  }, [focusBox, controls]);
+  }, [focusBox, nav]);
 
-  // View presets: animate to the preset direction at the fit distance (declared after the focus effect so it wins).
+  // Until the user moves the view, keep the automatic framing right when the viewport is resized
+  // (layout settling, rotating a phone, opening a drawer).
+  const size = useThree((s) => s.size);
   useEffect(() => {
-    if (viewRef.current === view) return;
-    viewRef.current = view;
-    const f = fit.current;
-    if (!f || !controls) return;
-    goTo(f.center, VIEW_DIRS[view], f.dist, false);
-  }, [view]);
+    if (!fit.current || hadFocus.current || nav.userMoved || nav.animating || !nav.extents) return;
+    nav.set(nav.framing(nav.extents));
+  }, [size.width, size.height, nav]);
 
-  useFrame(() => {
-    const a = anim.current;
-    if (!a || !controls) return;
-    const t = Math.min(1, (performance.now() - a.t0) / a.dur);
-    const k = easeInOut(t);
-    const q = new THREE.Quaternion().slerp(a.rot, k);
-    const dir = a.fromDir.clone().applyQuaternion(q);
-    const dist = THREE.MathUtils.lerp(a.fromDist, a.toDist, k);
-    controls.target.lerpVectors(a.fromTarget, a.toTarget, k);
-    camera.position.copy(controls.target).addScaledVector(dir, dist);
-    controls.update();
-    if (t < 1) invalidate();
-    else anim.current = null;
-  });
+  // View presets (toolbar): standard direction, framed to the extents. viewSeq re-applies the same preset.
+  const seqRef = useRef(viewSeq);
+  useEffect(() => {
+    if (viewRef.current === view && seqRef.current === viewSeq) return;
+    viewRef.current = view;
+    seqRef.current = viewSeq;
+    nav.viewFrom(VIEW_DIRS[view]);
+  }, [view, viewSeq, nav]);
 
   return null;
 }

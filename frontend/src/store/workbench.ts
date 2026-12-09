@@ -55,6 +55,8 @@ interface State {
   // UI
   tab: RightTab;
   view: ViewPreset;
+  /** Bumped on every preset request so the same preset can be re-applied after orbiting. */
+  viewSeq: number;
   showIssues: boolean;
   focusIssue: Issue | null;
   selection: ViewSelection | null;
@@ -190,6 +192,7 @@ export const useWorkbench = create<State>((set, get) => {
     error: null,
     tab: 'params',
     view: 'iso',
+    viewSeq: 0,
     showIssues: true,
     focusIssue: null,
     selection: null,
@@ -413,7 +416,7 @@ export const useWorkbench = create<State>((set, get) => {
       });
     },
     setTab: (tab) => set({ tab }),
-    setView: (view) => set({ view }),
+    setView: (view) => set({ view, viewSeq: get().viewSeq + 1 }),
     setShowIssues: (showIssues) => set({ showIssues }),
     setFocusIssue: (focusIssue) => set({ focusIssue, showIssues: focusIssue ? true : get().showIssues }),
     setSelection: (selection) => set({ selection }),
